@@ -40,6 +40,7 @@ from .evidence import ASSERTABLE_LEVELS, CORROBORATED, Evidence
 from .people import DecisionMaker
 from .policy import IcpPolicy, baseline_policy, load_policy
 from .problem_fit import score_problem_fit
+from .opportunity import assess_opportunity
 
 # Baseline (frontend-studio) tier thresholds, kept for callers that import them. policy.tiers is authoritative;
 # a test pins these to the baseline policy file.
@@ -69,6 +70,7 @@ class ScoreResult:
     # LOW_FIT = established target type, evidence-backed score below "possible"; QUALIFIED = possible/strong.
     disposition: str = ""
     problem_fit: dict = field(default_factory=dict)
+    opportunity: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -283,6 +285,11 @@ def _qualify(
          f"separate operational problem-fit signal: {pf['tier']} "
          + (f"(score {pf['score']})" if pf["score"] is not None else "(no score)"),
          pf["evidence_ids"])
+    # Commercial scope is a separate human-review hypothesis, never a price or qualification score.
+    res.opportunity = assess_opportunity(pf)
+    opp = res.opportunity
+    crit("commercial_opportunity", opp["scope_class"],
+         opp["evidence_basis"], opp["evidence_ids"])
 
     # ---- identity -----------------------------------------------------------------------------------------------
     first = _first_ok(evidence, t.identity)
