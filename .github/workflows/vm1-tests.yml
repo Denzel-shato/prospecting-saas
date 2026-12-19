@@ -12,6 +12,7 @@ on:
       - build/prospecting-system-prioritisation-v1
       - build/prospecting-system-discovery-scale-v1
       - build/prospecting-system-contact-intelligence-v1
+      - build/prospecting-system-approval-compliance-v1
     paths:
       - 'pilot/**'
       - '.github/workflows/vm1-tests.yml'
