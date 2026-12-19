@@ -10,12 +10,13 @@ from collections import Counter
 from pathlib import Path
 
 from .score import EXCLUDED, NOT_RESEARCHABLE
+from .scale import daily_capacity_plan
 
 BENCHMARKS = {  # reference benchmarks from docs/VM1-START-HERE.md; NOT adopted pass criteria
     "top20_relevance": 0.70, "reachable_sites": 0.95, "own_site_home_and_secondary": 0.80,
     "duplicates": 0.02, "false_strong": 0.15, "decision_maker_top1": 0.70, "wrong_person": 0.05,
 }
-LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "outreach_status", "positive_reply", "meeting_booked", "proposal_requested", "project_won", "notes"]
+LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "outreach_status", "positive_reply", "meeting_booked", "proposal_requested", "project_won", "contact_route_confirmed", "email_verified", "jurisdiction_cleared", "recipient_type_cleared", "notes"]
 
 
 def load_run(run_dir: str | Path) -> dict:
@@ -128,6 +129,7 @@ def compute_metrics(run: dict, labels: dict[str, dict] | None = None) -> dict:
     m["proposals_requested"] = sum(1 for l in labels.values() if l.get("proposal_requested") == "y")
     m["wins_labeled"] = sum(1 for l in labels.values() if l.get("project_won") in ("y", "n"))
     m["projects_won"] = sum(1 for l in labels.values() if l.get("project_won") == "y")
+    m["daily_capacity_plan"] = daily_capacity_plan(labels)
     m["labels_provided"] = len(labels)
     return m
 
@@ -308,6 +310,23 @@ def render_report(run: dict, m: dict) -> str:
     L.append(f"- Projects won: {_frac(m['projects_won'], m['wins_labeled'])}.")
     L.append("These are measured only from explicitly completed human labels; unlabeled records are not treated as failures.")
     L.append("Reply likelihood remains unpredicted until a sufficiently large, representative outreach outcome dataset is collected and calibrated.")
+    L.append("")
+    L.append("## Daily campaign capacity (target: 100 sendable prospects)")
+    capacity = m["daily_capacity_plan"]
+    L.append(f"**Status:** {capacity['status']}. {capacity['interpretation']}")
+    L.append("| Funnel stage | Confirmed yes | Labeled denominator | Observed conditional rate | Sample gate |")
+    L.append("|---|---:|---:|---:|---|")
+    for stage in capacity["stages"]:
+        rate = f"{stage['rate']:.1%}" if stage["rate"] is not None else "not measured"
+        gate = "sufficient" if stage["sample_sufficient"] else f"need {stage['minimum_labels']} labels"
+        L.append(f"| {stage['label']} | {stage['positive']} | {stage['labeled']} | {rate} | {gate} |")
+    if capacity["estimated_assessed_needed_per_day"] is not None:
+        L.append(f"**Observed-funnel planning estimate:** about {capacity['estimated_assessed_needed_per_day']} assessed companies/day to support {capacity['target_sendable_per_day']} sendable prospects/day.")
+    else:
+        L.append("**Assessed companies needed/day:** not estimated; insufficient human-confirmed data.")
+    L.append("This is not a send-volume promise. Sending still requires individual/batch approval, suppression checks, jurisdiction and recipient-type clearance, and sender readiness.")
+    for limitation in capacity["limitations"]:
+        L.append(f"- {limitation}")
     L.append("")
     L.append("## Ranked top 20")
     ranked = sorted([x for x in comps if x["total"] is not None], key=lambda x: (-x["total"], x["domain"]))[:20]
