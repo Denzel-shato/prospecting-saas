@@ -42,8 +42,8 @@ class GmailConfig:
     refresh_token: str
     sender_email: str
     reply_to: str
-    daily_limit: int = 20
-    per_run_limit: int = 10
+    daily_limit: int = 10
+    per_run_limit: int = 5
     database_path: str = "vm1-data/delivery.sqlite3"
 
     @classmethod
