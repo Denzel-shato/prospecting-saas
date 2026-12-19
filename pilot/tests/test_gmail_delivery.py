@@ -46,7 +46,7 @@ def make_approval(ledger, items=None):
 class GmailDeliveryTests(unittest.TestCase):
     def config(self, db):
         return GmailConfig(
-            client_id="test-client", client_secret="test-secret", refresh_token="test-refresh",
+            client_id="test-client", refresh_token="test-refresh",
             sender_email="denzelshato.business@gmail.com", reply_to=REPLY_TO,
             daily_limit=20, per_run_limit=10, database_path=str(db),
         )
