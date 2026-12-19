@@ -119,8 +119,15 @@ def assess_recipient(prospect: dict, labels: dict, suppression: SuppressionLedge
     if published_status != "published_unverified":
         blockers.append("no_supported_first_party_publication_status")
 
+    verified_email = ""
+    try:
+        verified_email = normalize_email(labels.get("verified_email", ""))
+    except ValueError:
+        pass
     checks = {
-        "email_verified": _yes(labels.get("email_verified")),
+        "email_verified": (_yes(labels.get("email_verified"))
+                           and bool(email) and verified_email == email
+                           and bool(str(labels.get("email_verification_source") or "").strip())),
         "contact_route_confirmed": _yes(labels.get("contact_route_confirmed")),
         "jurisdiction_cleared": _yes(labels.get("jurisdiction_cleared")),
         "recipient_type_cleared": _yes(labels.get("recipient_type_cleared")),
@@ -210,6 +217,25 @@ def approve_batch(*, campaign_id: str, items: list[dict], suppression: Suppressi
         "messages": snapshots,
         "status": "approved_not_sent",
     }
+
+
+def approve_campaign(*, mode: str, campaign_id: str, items: list[dict],
+                     suppression: SuppressionLedger, approved_by: str,
+                     approved_at: str) -> dict:
+    """Apply the campaign's configured approval mode; no implicit mode switching."""
+    if mode == "individual":
+        if len(items) != 1:
+            raise ValueError("individual approval requires exactly one message")
+        item = items[0]
+        return approve_individual(
+            campaign_id=campaign_id, prospect=item["prospect"], labels=item["labels"],
+            suppression=suppression, subject=item["subject"], body=item["body"],
+            sender_identity=item["sender_identity"], approved_by=approved_by,
+            approved_at=approved_at)
+    if mode == "batch":
+        return approve_batch(campaign_id=campaign_id, items=items, suppression=suppression,
+                             approved_by=approved_by, approved_at=approved_at)
+    raise ValueError("approval mode must be 'individual' or 'batch'")
 
 
 def verify_approval(record: dict) -> bool:
