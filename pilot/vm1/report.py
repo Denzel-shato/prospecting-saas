@@ -16,7 +16,7 @@ BENCHMARKS = {  # reference benchmarks from docs/VM1-START-HERE.md; NOT adopted 
     "top20_relevance": 0.70, "reachable_sites": 0.95, "own_site_home_and_secondary": 0.80,
     "duplicates": 0.02, "false_strong": 0.15, "decision_maker_top1": 0.70, "wrong_person": 0.05,
 }
-LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "outreach_status", "positive_reply", "meeting_booked", "proposal_requested", "project_won", "contact_route_confirmed", "email_verified", "jurisdiction_cleared", "recipient_type_cleared", "notes"]
+LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "outreach_status", "positive_reply", "meeting_booked", "proposal_requested", "project_won", "contact_route_confirmed", "email_verified", "verified_email", "email_verification_source", "jurisdiction_cleared", "recipient_type_cleared", "notes"]
 
 
 def load_run(run_dir: str | Path) -> dict:
