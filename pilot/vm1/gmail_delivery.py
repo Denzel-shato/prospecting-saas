@@ -203,7 +203,7 @@ def _approved_messages(record: dict) -> tuple[str, list[dict]]:
 
 def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLedger,
                   ledger: DeliveryLedger | None = None, *, now: datetime | None = None,
-                  sender=None) -> dict:
+                  sender=None, token_provider=None) -> dict:
     """Dispatch only an intact approved snapshot; recheck suppression immediately before each send."""
     now = now or datetime.now(timezone.utc)
     ledger = ledger or DeliveryLedger(config.database_path)
@@ -238,7 +238,7 @@ def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLed
         ledger.claim(key, record["campaign_id"], recipient, now)
         try:
             if token is None:
-                token = _refresh_access_token(config)
+                token = (token_provider or _refresh_access_token)(config)
             message_id = (sender or _send_one)(config, token, message)
             ledger.finish(key, "sent", now=datetime.now(timezone.utc), message_id=message_id)
             sent.append({"recipient": recipient, "message_id": message_id})
