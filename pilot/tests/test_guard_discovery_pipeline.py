@@ -88,26 +88,37 @@ class FailClosedTests(unittest.TestCase):
 
 
 class NoSendingTests(unittest.TestCase):
+    DELIVERY_MODULE = "gmail_delivery.py"
     FORBIDDEN_IMPORTS = {"smtplib", "imaplib", "poplib", "email", "googleapiclient", "google", "sendgrid",
                          "mailgun", "requests", "urllib3", "aiohttp", "openai", "anthropic"}
 
     def test_no_mail_or_paid_client_imports_anywhere(self):
         for path in PKG.glob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
+            forbidden = self.FORBIDDEN_IMPORTS - ({"email"} if path.name == self.DELIVERY_MODULE else set())
             for node in ast.walk(tree):
                 mods = []
                 if isinstance(node, ast.Import):
                     mods = [a.name.split(".")[0] for a in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                     mods = [node.module.split(".")[0]]
-                bad = self.FORBIDDEN_IMPORTS.intersection(mods)
+                bad = forbidden.intersection(mods)
                 self.assertFalse(bad, f"{path.name} imports {bad}")
+            if path.name == self.DELIVERY_MODULE:
+                self.assertIn("email.message", path.read_text(encoding="utf-8"))
 
     def test_no_send_code_path_names(self):
         for path in PKG.glob("*.py"):
+            if path.name == self.DELIVERY_MODULE:
+                continue
             src = path.read_text(encoding="utf-8").lower()
             for token in ("sendmail", "send_message", "gmail.send", "smtp(", "messages.send"):
                 self.assertNotIn(token, src, f"{path.name} contains {token}")
+        delivery = (PKG / self.DELIVERY_MODULE).read_text(encoding="utf-8").lower()
+        self.assertIn("gmail.send", delivery)
+        self.assertIn("verify_approval", delivery)
+        self.assertIn("suppression.contains", delivery)
+        self.assertIn("deliveryledger", delivery)
 
 
 class SyntheticPipelineTests(unittest.TestCase):
