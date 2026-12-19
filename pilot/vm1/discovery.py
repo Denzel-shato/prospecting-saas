@@ -128,6 +128,7 @@ class WikidataAdapter(Adapter):
     name = "wikidata"
     SPARQL = "https://query.wikidata.org/sparql"
     CLASS_SOFTWARE_COMPANY = "Q1058914"
+    EXPECTED_CLASS_LABEL = "software company"
     COUNTRY_US = "Q30"
     COUNTRY_INDIA = "Q668"
     terms_note = ("Wikidata Query Service: keyless; send a descriptive User-Agent; keep queries "
@@ -152,7 +153,7 @@ class WikidataAdapter(Adapter):
              f"?q rdfs:label ?l . FILTER(LANG(?l)=\"en\") }}")
         rows = self._get(q).get("results", {}).get("bindings", [])
         labels = {r["q"]["value"].rsplit("/", 1)[-1]: r["l"]["value"].lower() for r in rows}
-        if "software company" not in labels.get(self.CLASS_SOFTWARE_COMPANY, ""):
+        if self.EXPECTED_CLASS_LABEL not in labels.get(self.CLASS_SOFTWARE_COMPANY, ""):
             raise DiscoveryBlocked(
                 f"wikidata ID check failed: {self.CLASS_SOFTWARE_COMPANY} label="
                 f"{labels.get(self.CLASS_SOFTWARE_COMPANY)!r}, expected 'software company'")
@@ -266,6 +267,20 @@ class WikidataAdapter(Adapter):
             self.run_note = (f"enriched query rejected ({exc}); fell back to the basic query: "
                              "no description/listing data, so no record-based prioritisation")
         return self.parse(data, utc_now_iso())
+
+
+
+class WikidataGeneralCompanyAdapter(WikidataAdapter):
+    """Broader company discovery across industries using Wikidata's company class.
+
+    This is a candidate source, not a qualification shortcut: every website still
+    passes first-party research and the selected ICP's normal identity/problem-fit gates.
+    Wikidata coverage is incomplete and its company classification may be stale.
+    """
+
+    name = "wikidata_companies"
+    CLASS_SOFTWARE_COMPANY = "Q783794"
+    EXPECTED_CLASS_LABEL = "company"
 
 
 class DrupalOrgAdapter(Adapter):
@@ -521,7 +536,7 @@ class SyntheticFixtureAdapter(Adapter):
                 for c in self.world["candidates"]]
 
 
-KEYLESS_REGISTRY = {"drupal_org", "wikidata", "openstreetmap", "pickanagency", "manual_csv", "directory_seed", "synthetic"}
+KEYLESS_REGISTRY = {"drupal_org", "wikidata", "wikidata_companies", "openstreetmap", "pickanagency", "manual_csv", "directory_seed", "synthetic"}
 
 
 def build_adapters(names: list[str], *, client: ApiClient | None = None,
@@ -548,6 +563,9 @@ def build_adapters(names: list[str], *, client: ApiClient | None = None,
                 f"Apollo, ...) are blocked in the $0 pilot.")
         if n == "wikidata":
             adapters.append(WikidataAdapter(client or ApiClient(), limit=wikidata_limit, worldwide=worldwide))
+        elif n == "wikidata_companies":
+            adapters.append(WikidataGeneralCompanyAdapter(client or ApiClient(), limit=wikidata_limit,
+                                                          worldwide=worldwide))
         elif n == "drupal_org":
             adapters.append(DrupalOrgAdapter(client or ApiClient(), worldwide=worldwide))
         elif n == "openstreetmap":
