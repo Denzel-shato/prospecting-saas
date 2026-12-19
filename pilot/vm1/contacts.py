@@ -10,7 +10,7 @@ import re
 from urllib.parse import urlsplit
 
 from .canon import canonical_domain, registrable_domain
-from .context import THIRD_PARTY_CTX, UNRELIABLE_CTX
+from .context import THIRD_PARTY_CTX
 from .evidence import PageSnapshot
 
 _EMAIL = re.compile(r"(?i)(?<![\w.+-])([a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]+\.[a-z]{2,})(?![\w.-])")
@@ -18,7 +18,7 @@ _ALLOWED_ROLE_LOCALPARTS = {
     "info", "hello", "contact", "sales", "support", "office", "admin", "operations",
     "partnerships", "business", "enquiries", "inquiries", "team", "enquiry",
 }
-_BAD_CONTEXT = set(THIRD_PARTY_CTX) | set(UNRELIABLE_CTX) | {"nav", "editorial", "client", "quote", "aside"}
+_BAD_CONTEXT = set(THIRD_PARTY_CTX) | {"nav", "editorial", "client", "quote", "aside", "article_unknown"}
 
 
 def _same_company_email(address: str, company_domain: str) -> bool:
