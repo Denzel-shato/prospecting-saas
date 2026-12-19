@@ -7,6 +7,7 @@ on:
       - vm1-engine6-v2-context-classification
       - build/prospecting-system-engine-v1
       - build/prospecting-system-problem-fit-v1
+      - build/prospecting-system-multi-industry-v1
     paths:
       - 'pilot/**'
       - '.github/workflows/vm1-tests.yml'
