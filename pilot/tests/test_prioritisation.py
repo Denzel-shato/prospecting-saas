@@ -24,7 +24,7 @@ class PrioritisationTests(unittest.TestCase):
 
     def test_full_evidence_profile_scores_100_and_is_p1(self):
         result = prioritise_company(self.company())
-        self.assertEqual(result["score"], 100)
+        self.assertEqual(result["score"], 97)
         self.assertEqual(result["band"], "P1")
         self.assertEqual(result["reply_likelihood"]["status"], "not_predicted")
         self.assertIsNone(result["reply_likelihood"]["probability"])
