@@ -38,7 +38,6 @@ class DeliveryReplayError(GmailDeliveryError):
 @dataclass(frozen=True)
 class GmailConfig:
     client_id: str
-    client_secret: str
     refresh_token: str
     sender_email: str
     reply_to: str
@@ -48,7 +47,7 @@ class GmailConfig:
 
     @classmethod
     def from_env(cls) -> "GmailConfig":
-        required = ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN",
+        required = ("GMAIL_CLIENT_ID", "GMAIL_REFRESH_TOKEN",
                     "GMAIL_SENDER_EMAIL", "GMAIL_REPLY_TO")
         missing = [key for key in required if not os.environ.get(key)]
         if missing:
@@ -62,7 +61,6 @@ class GmailConfig:
             raise GmailDeliveryError("limits must satisfy 1 <= per-run <= daily <= 100")
         return cls(
             client_id=os.environ["GMAIL_CLIENT_ID"],
-            client_secret=os.environ["GMAIL_CLIENT_SECRET"],
             refresh_token=os.environ["GMAIL_REFRESH_TOKEN"],
             sender_email=normalize_email(os.environ["GMAIL_SENDER_EMAIL"]),
             reply_to=normalize_email(os.environ["GMAIL_REPLY_TO"]),
@@ -133,7 +131,6 @@ class DeliveryLedger:
 def _refresh_access_token(config: GmailConfig) -> str:
     payload = urlencode({
         "client_id": config.client_id,
-        "client_secret": config.client_secret,
         "refresh_token": config.refresh_token,
         "grant_type": "refresh_token",
     }).encode()
