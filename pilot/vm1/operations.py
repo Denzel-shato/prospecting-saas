@@ -72,8 +72,8 @@ def extract_operational_friction(company_key: str, snaps: list[PageSnapshot]) ->
                 sentence_start = max(text.rfind(".", 0, match.start()),
                                      text.rfind("!", 0, match.start()),
                                      text.rfind("?", 0, match.start())) + 1
-                prefix = text[sentence_start:match.start()]
-                if _NEGATED_AFTER.search(prefix):
+                sentence = text[sentence_start:match.end()]
+                if _NEGATED_AFTER.search(sentence):
                     continue
                 found[category] = _ev(
                     company_key,
