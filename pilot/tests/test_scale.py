@@ -4,7 +4,7 @@ from vm1.scale import daily_capacity_plan
 
 
 class DailyCapacityPlanTests(unittest.TestCase):
-    def rows(self, n=40):
+    def rows(self, n=400):
         result = {}
         for i in range(n):
             result[f"company-{i}.example"] = {
@@ -20,8 +20,8 @@ class DailyCapacityPlanTests(unittest.TestCase):
     def test_conditional_funnel_projection_uses_only_confirmed_labels(self):
         result = daily_capacity_plan(self.rows())
         self.assertEqual(result["status"], "measured_projection")
-        self.assertEqual([s["labeled"] for s in result["stages"]], [40, 30, 24, 20, 16, 12])
-        self.assertEqual([s["positive"] for s in result["stages"]], [30, 24, 20, 16, 12, 10])
+        self.assertEqual([s["labeled"] for s in result["stages"]], [400, 300, 240, 200, 160, 120])
+        self.assertEqual([s["positive"] for s in result["stages"]], [300, 240, 200, 160, 120, 100])
         self.assertEqual(result["estimated_assessed_needed_per_day"], 400)
         self.assertEqual(result["target_sendable_per_day"], 100)
 
@@ -45,7 +45,7 @@ class DailyCapacityPlanTests(unittest.TestCase):
     def test_projection_is_conditional_not_independent_marginals(self):
         rows = self.rows()
         result = daily_capacity_plan(rows)
-        # 30/40 * 24/30 * 20/24 * 16/20 * 12/16 * 10/12 = 10/40
+        # 300/400 * 240/300 * 200/240 * 160/200 * 120/160 * 100/120 = 100/400
         self.assertEqual(result["observed_joint_yield"], 0.25)
         self.assertEqual(result["estimated_assessed_needed_per_day"], 400)
 
