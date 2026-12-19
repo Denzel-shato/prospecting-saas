@@ -8,7 +8,7 @@ class DailyCapacityPlanTests(unittest.TestCase):
         result = {}
         for i in range(n):
             result[f"company-{i}.example"] = {
-                "commercial_target_fit": "y" if i < 30 else "n",
+                "commercial_target_fit": "y" if i < 300 else "n",
                 "buyer_access_confirmed": "y" if i < 225 else "n" if i < 300 else "",
                 "contact_route_confirmed": "y" if i < 169 else "n" if i < 225 else "",
                 "email_verified": "y" if i < 127 else "n" if i < 169 else "",
@@ -46,7 +46,7 @@ class DailyCapacityPlanTests(unittest.TestCase):
         rows = self.rows()
         result = daily_capacity_plan(rows)
         # 300/400 * 225/300 * 169/225 * 127/169 * 95/127 * 72/95 = 72/400
-        self.assertEqual(result["observed_joint_yield"], 0.25)
+        self.assertEqual(result["observed_joint_yield"], 0.18)
         self.assertEqual(result["estimated_assessed_needed_per_day"], 556)
 
     def test_bad_target_and_minimum_are_rejected(self):
