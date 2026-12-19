@@ -15,7 +15,7 @@ BENCHMARKS = {  # reference benchmarks from docs/VM1-START-HERE.md; NOT adopted 
     "top20_relevance": 0.70, "reachable_sites": 0.95, "own_site_home_and_secondary": 0.80,
     "duplicates": 0.02, "false_strong": 0.15, "decision_maker_top1": 0.70, "wrong_person": 0.05,
 }
-LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "notes"]
+LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "notes"]
 
 
 def load_run(run_dir: str | Path) -> dict:
@@ -47,7 +47,7 @@ def write_labels_template(run_dir: str | Path, companies: list[dict]) -> Path:
         w = csv.writer(fh)
         w.writerow(LABEL_FIELDS)
         for c in ranked + rest:
-            w.writerow([c["domain"], "", "", "", ""])
+            w.writerow([c["domain"]] + [""] * (len(LABEL_FIELDS) - 1))
     return path
 
 
@@ -104,6 +104,20 @@ def compute_metrics(run: dict, labels: dict[str, dict] | None = None) -> dict:
            if c["decision_makers"] and c["domain"] in labels
            and labels[c["domain"]]["decision_maker_correct"] in ("y", "n")]
     m["dm_labeled"], m["dm_correct"] = len(dmj), sum(1 for _, l in dmj if l["decision_maker_correct"] == "y")
+    m["opportunity_hypotheses"] = sum(
+        1 for c in comps if (c.get("score") or {}).get("opportunity", {}).get("scope_class", "unknown") != "unknown")
+    m["multi_workstream_hypotheses"] = sum(
+        1 for c in comps if (c.get("score") or {}).get("opportunity", {}).get("scope_class") == "multi_workstream_system")
+    m["problem_confirmed_labeled"] = sum(1 for l in labels.values() if l.get("problem_confirmed") in ("y", "n"))
+    m["problem_confirmed_yes"] = sum(1 for l in labels.values() if l.get("problem_confirmed") == "y")
+    m["solution_fit_labeled"] = sum(1 for l in labels.values() if l.get("solution_fit") in ("y", "n"))
+    m["solution_fit_yes"] = sum(1 for l in labels.values() if l.get("solution_fit") == "y")
+    m["commercial_fit_labeled"] = sum(1 for l in labels.values() if l.get("commercial_target_fit") in ("y", "n"))
+    m["commercial_fit_yes"] = sum(1 for l in labels.values() if l.get("commercial_target_fit") == "y")
+    m["value_band_counts"] = Counter(l.get("value_band", "") for l in labels.values()
+                                      if l.get("value_band") in ("below_1500", "1500_9999", "10000_plus", "unknown"))
+    m["buyer_access_labeled"] = sum(1 for l in labels.values() if l.get("buyer_access_confirmed") in ("y", "n"))
+    m["urgency_labeled"] = sum(1 for l in labels.values() if l.get("urgency_confirmed") in ("y", "n"))
     m["labels_provided"] = len(labels)
     return m
 
@@ -253,6 +267,16 @@ def render_report(run: dict, m: dict) -> str:
         f"{k}={v}" for k, v in sorted(m["dm_outcomes"].items())))
     L.append("Dispositions (confirmed disqualification vs missing information): "
              + ", ".join(f"{k}={v}" for k, v in sorted(m["dispositions"].items())))
+    L.append("")
+    L.append("## Commercial opportunity hypotheses (not valuations)")
+    L.append(f"- Evidence-backed scope hypotheses: {m['opportunity_hypotheses']} / {a} researched companies.")
+    L.append(f"- Multi-workstream hypotheses: {m['multi_workstream_hypotheses']}. These are scope prompts, not price predictions.")
+    L.append(f"- Human-confirmed operational problem: {_frac(m['problem_confirmed_yes'], m['problem_confirmed_labeled'])} of labeled companies.")
+    L.append(f"- Human-confirmed solution fit: {_frac(m['solution_fit_yes'], m['solution_fit_labeled'])} of labeled companies.")
+    L.append(f"- Human-confirmed commercial target fit: {_frac(m['commercial_fit_yes'], m['commercial_fit_labeled'])} of labeled companies.")
+    L.append("- Verified project-value bands (human supplied only): " +
+             (", ".join(f"{k}={v}" for k, v in sorted(m["value_band_counts"].items())) or "not measured") + ".")
+    L.append("- Budget, urgency, buyer access, financial impact and willingness to pay are never inferred from website evidence.")
     L.append("")
     L.append("## Ranked top 20")
     ranked = sorted([x for x in comps if x["total"] is not None], key=lambda x: (-x["total"], x["domain"]))[:20]
