@@ -54,8 +54,8 @@ class GmailConfig:
         if missing:
             raise GmailDeliveryError("missing environment settings: " + ", ".join(missing))
         try:
-            daily = int(os.environ.get("GMAIL_DAILY_LIMIT", "20"))
-            per_run = int(os.environ.get("GMAIL_PER_RUN_LIMIT", "10"))
+            daily = int(os.environ.get("GMAIL_DAILY_LIMIT", "10"))
+            per_run = int(os.environ.get("GMAIL_PER_RUN_LIMIT", "5"))
         except ValueError as exc:
             raise GmailDeliveryError("Gmail limits must be integers") from exc
         if not 1 <= daily <= 100 or not 1 <= per_run <= daily:
