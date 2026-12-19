@@ -197,6 +197,7 @@ class IcpPolicy:
     prequalify: PrequalifyPolicy
     page_selection: PageSelectionConfig
     drafts_enabled: bool
+    problem_fit: dict | None = None
     source_format: str = "schema_v1"  # schema_v1 | legacy_flat
     raw: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
 
@@ -532,6 +533,41 @@ def _parse(raw: dict, source_format: str) -> IcpPolicy:
     drafts = c.obj(d.get("drafts", {"enabled": False}), "policy.drafts", ("enabled",))
     drafts_enabled = c.boolean(drafts, "enabled", "policy.drafts", False)
 
+    # Separate operational-problem fit. It is intentionally not part of the company identity
+    # score or the possible/strong qualification thresholds.
+    problem_fit = None
+    if "problem_fit" in d:
+        pf = c.obj(d.get("problem_fit"), "policy.problem_fit",
+                   ("signals", "cap_points", "possible_at", "strong_at"), ("enabled",))
+        enabled = c.boolean(pf, "enabled", "policy.problem_fit", True)
+        signal_rows = c.lst(pf, "signals", "policy.problem_fit", min_len=1, max_len=10)
+        seen_categories = set()
+        parsed_signals = []
+        allowed_categories = {"manual_data_handling", "integration_gap", "operational_delay_or_backlog"}
+        allowed_solutions = {"workflow_automation", "system_integration", "custom_operations_software"}
+        for i, row in enumerate(signal_rows):
+            path = f"policy.problem_fit.signals[{i}]"
+            row = c.obj(row, path, ("category", "points", "solution"))
+            category = c.text(row, "category", path, max_len=64)
+            solution = c.text(row, "solution", path, max_len=64)
+            if category not in allowed_categories:
+                c.err(f"{path}.category", f"must be one of {sorted(allowed_categories)}")
+            if category in seen_categories:
+                c.err(f"{path}.category", "must be unique; each distinct problem category scores once")
+            seen_categories.add(category)
+            if solution not in allowed_solutions:
+                c.err(f"{path}.solution", f"must be one of {sorted(allowed_solutions)}")
+            parsed_signals.append({"category": category, "points": c.integer(row, "points", path, 0, 50),
+                                   "solution": solution})
+        cap_points = c.integer(pf, "cap_points", "policy.problem_fit", 1, 100)
+        possible_at = c.integer(pf, "possible_at", "policy.problem_fit", 1, 100)
+        strong_at = c.integer(pf, "strong_at", "policy.problem_fit", 1, 100)
+        if not 0 < possible_at < strong_at <= cap_points:
+            c.err("policy.problem_fit", "requires 0 < possible_at < strong_at <= cap_points")
+        if enabled:
+            problem_fit = {"signals": parsed_signals, "cap_points": cap_points,
+                           "possible_at": possible_at, "strong_at": strong_at}
+
     pol = IcpPolicy(
         schema_version=d.get("schema_version") if isinstance(d.get("schema_version"), int) else 0, id=pid, policy_version=ver,
         name=c.text(d, "name", "policy", max_len=160), description=c.text(d, "description", "policy", max_len=800),
@@ -540,7 +576,7 @@ def _parse(raw: dict, source_format: str) -> IcpPolicy:
         bonuses=bonuses, penalties=penalties, decision_makers=dmp, tiers=tiers, strong_requirements=strong_req,
         prequalify=PrequalifyPolicy(pq_terms["positive_terms"], pq_terms["negative_terms"], pq_terms["generic_terms"],
                                     pq_terms["ambiguous_negative_terms"], pq_terms["service_context_terms"], pq_terms["service_line_terms"]), page_selection=page_sel,
-        drafts_enabled=drafts_enabled, source_format=source_format, raw=copy.deepcopy(raw) if isinstance(raw, dict) else {})
+        drafts_enabled=drafts_enabled, problem_fit=problem_fit, source_format=source_format, raw=copy.deepcopy(raw) if isinstance(raw, dict) else {})
     if not c.problems and pol.max_possible_score() < pol.tiers.possible:
         c.err("policy", f"unreachable: the maximum possible score {pol.max_possible_score()} is below tiers.possible "
                         f"{pol.tiers.possible}; no company could ever be rated 'possible'")
