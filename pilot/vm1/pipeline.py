@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from . import USER_AGENT, __version__
 from .canon import canonical_domain, is_first_party_candidate, normalize_name, registrable_domain
+from .contacts import extract_public_contacts
 from .discovery import AUTOMATED, Adapter, Candidate, DiscoveryBlocked
 from .drafts import build_draft
 from .evidence import (PageSnapshot, apply_discovery_record, extract_evidence, verify_evidence,
@@ -248,7 +249,9 @@ def research_company(cand: Candidate, fetcher: PoliteFetcher,
 
     rec.update({"evidence": [e.to_dict() for e in verified], "dropped_unverifiable_evidence": dropped,
                 "verified_evidence_ids": sorted(verified_ids),
-                "decision_makers": [d.to_dict() for d in dms], "score": score.to_dict(),
+                "decision_makers": [d.to_dict() for d in dms],
+                "contact_intelligence": extract_public_contacts(key, snaps),
+                "score": score.to_dict(),
                 "tier": score.tier, "total": score.total, "company_type": score.company_type})
     people_pages = [s for s in rec["secondary"] if s.get("category") in {"team", "about"}]
     rec["decision_maker_outcome"] = (
