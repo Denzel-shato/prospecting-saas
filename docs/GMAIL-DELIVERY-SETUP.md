@@ -24,7 +24,7 @@ Official guide: https://support.google.com/cloud/answer/15549945
    ```
 
 7. The helper opens a browser and requests only `https://www.googleapis.com/auth/gmail.send`. Sign in as `denzelshato.business@gmail.com` and consent.
-8. The helper writes the OAuth client and refresh token to `pilot/.env` with owner-only file permissions. Never share or commit that file.
+8. The helper uses PKCE for the public Desktop client and writes the client ID and refresh token to `pilot/.env` with owner-only file permissions. It does not store a client secret. Never share or commit that file.
 
 If Personal mode is not offered, stop and ask before choosing External/Testing. Google documents that External apps in Testing have seven-day refresh-token expiry for Gmail scopes. Do not build a fragile sender around that mode.
 
