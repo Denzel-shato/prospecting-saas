@@ -860,7 +860,11 @@ def extract_evidence(company_key: str, snaps: list[PageSnapshot],
     if cw:
         out.append(cw)
     out += mentions
-    out += _catalog_facts(company_key, company_pages)  # appended LAST: never displaces or reorders the legacy evidence
+    out += _catalog_facts(company_key, company_pages)
+    # Explicit operational friction is surfaced as a separate, zero-weight research signal.
+    # It never establishes buying intent and cannot promote a company by itself.
+    from .operations import extract_operational_friction
+    out += extract_operational_friction(company_key, company_pages)
     for kind in ("detail", "index"):
         for snap in snaps:
             if page_kind(snap.url, snap.is_homepage) != "work":

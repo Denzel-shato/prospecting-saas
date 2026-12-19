@@ -60,6 +60,7 @@ CLAIM_TYPES: dict[str, str] = {
     "capability:client_application_delivery": "a first-party project describes delivering an application for a client",
     "signal:client_work": "client-work/portfolio wording beyond a bare label (NOT purchase intent)",
     "signal:hiring_info_only": "hiring wording; recorded, weight 0 (NOT purchase intent)",
+    "signal:operational_friction": "explicit first-party operational-friction statement; a research lead, NOT proof of purchase intent",
 }
 
 # ---- phrase tables for the newer fact families (compiled once; matched by vm1.evidence) ------------------------
