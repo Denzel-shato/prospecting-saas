@@ -26,7 +26,7 @@ Absence of these phrases is not evidence that a business has no operational fric
 
 ## Validation status
 
-A GitHub Actions run was triggered for the branch. Record its final result here after it completes. Synthetic regression tests demonstrate code behaviour only; they do not establish live prospect precision or recall.
+GitHub Actions run [50510789990](https://github.com/Denzel-shato/prospecting-saas/actions/runs/50510789990) passed: **707 offline tests**; all three illustrative ICP policies validated; fictional offline pipeline and fictional directory-seed ingestion passed. Synthetic regression tests demonstrate code behaviour only; they do not establish live prospect precision or recall.
 
 ## Next work
 
