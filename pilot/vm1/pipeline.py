@@ -28,6 +28,7 @@ from .prequalify import Ranked, coverage, rank_pool
 from .htmlparse import PageData, parse_html
 from .people import find_decision_makers
 from .score import EXCLUDED, NOT_RESEARCHABLE, score_company
+from .prioritisation import prioritise_company
 from .policy import IcpPolicy, load_policy
 
 _ASSET_RE = re.compile(r"\.(pdf|jpe?g|png|gif|svg|webp|zip|mp4|mov|docx?|xlsx?|pptx?)$", re.I)
@@ -254,6 +255,8 @@ def research_company(cand: Candidate, fetcher: PoliteFetcher,
         "named" if dms else "homepage_unreachable" if not res.ok else
         "no_attributable_person_extracted" if any(s.get("ok") for s in people_pages) else
         "people_pages_inaccessible" if people_pages else "no_people_page_fetched")
+    # Campaign triage is independent of ICP qualification and carries no reply/budget prediction.
+    rec["prioritisation"] = prioritise_company(rec)
     return rec
 
 
