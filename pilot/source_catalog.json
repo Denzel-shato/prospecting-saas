@@ -50,6 +50,25 @@
       "name": "OpenStreetMap Overpass",
       "mode": "implemented_opt_in",
       "fit": "Business listings; requires terms acknowledgement"
+    },
+    {
+      "id": "wikidata_companies",
+      "name": "Wikidata general company class",
+      "mode": "implemented_automated",
+      "fit": "Broad company candidate discovery across industries; low-precision source requiring first-party research",
+      "class_id": "Q783794",
+      "license": "CC0 (Wikidata)",
+      "access_review": {
+        "reviewed_on": "2026-12-19",
+        "finding": "Uses the Wikidata Query Service public SPARQL endpoint without an API key; queries are bounded and retain item attribution. Class coverage and website completeness vary.",
+        "source": "https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service"
+      },
+      "limits": {
+        "per_run_limit": 500,
+        "request_gap_seconds": 0,
+        "rate_policy": "Single sequential bounded requests; stop and respect service errors or rate limits."
+      },
+      "note": "Discovery only. Class membership, item description, country and employee count are unverified dataset assertions; first-party website research remains mandatory."
     }
   ],
   "proposed_directory_sources": [
