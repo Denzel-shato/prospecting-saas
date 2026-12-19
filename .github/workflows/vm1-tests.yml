@@ -40,6 +40,9 @@ jobs:
       - name: Run stdlib-only unit suite
         working-directory: pilot
         run: python3 -m unittest discover -s tests -t .
+      - name: Compile local Gmail OAuth helper
+        working-directory: pilot
+        run: python3 -m py_compile scripts/gmail_oauth_setup.py vm1/gmail_delivery.py
       - name: Validate illustrative ICP policies
         working-directory: pilot
         run: |
