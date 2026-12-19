@@ -88,6 +88,13 @@ def compute_metrics(run: dict, labels: dict[str, dict] | None = None) -> dict:
     m["drafts_lint_passed"] = sum(1 for d in run["drafts"] if d["lint"]["passed"])
     m["dropped_unverifiable_evidence"] = sum(c["dropped_unverifiable_evidence"] for c in comps)
     m["evidence_items_verified"] = sum(len(c["evidence"]) for c in comps)
+    contacts = [c.get("contact_intelligence") or {} for c in comps]
+    m["public_role_inboxes_found"] = sum(len(x.get("public_business_inboxes", [])) for x in contacts)
+    m["companies_with_public_contact_route"] = sum(
+        1 for x in contacts if x.get("contactability") == "public_route_found")
+    m["published_unverified_inboxes"] = sum(
+        1 for x in contacts for inbox in x.get("public_business_inboxes", [])
+        if inbox.get("status") == "published_unverified")
 
     # human-label metrics (only if labels exist)
     lab_top = [(c, labels.get(c["domain"])) for c in top20]
@@ -311,6 +318,13 @@ def render_report(run: dict, m: dict) -> str:
     L.append("These are measured only from explicitly completed human labels; unlabeled records are not treated as failures.")
     L.append("Reply likelihood remains unpredicted until a sufficiently large, representative outreach outcome dataset is collected and calibrated.")
     L.append("")
+    L.append("## Public contact intelligence")
+    L.append(f"- Companies with a first-party public contact route: {m.get('companies_with_public_contact_route', 0)}")
+    L.append(f"- Published role-based business inboxes: {m.get('public_role_inboxes_found', 0)}")
+    L.append(f"- Published inboxes still unverified: {m.get('published_unverified_inboxes', 0)}")
+    L.append("- Personal email addresses are not collected; no email patterns are guessed.")
+    L.append("- A published address is not proof of mailbox existence, deliverability, recipient consent, or legal eligibility.")
+    L.append("")
     L.append("## Daily campaign capacity (target: 100 sendable prospects)")
     capacity = m["daily_capacity_plan"]
     L.append(f"**Status:** {capacity['status']}. {capacity['interpretation']}")
@@ -333,15 +347,18 @@ def render_report(run: dict, m: dict) -> str:
     if not ranked:
         L.append("_No eligible ranked companies._")
     else:
-        L.append("| # | Domain | Score | Tier | Company type | Why (rule points) | Decision-maker (first-party site) | Discovery |")
+        L.append("| # | Domain | Score | Tier | Company type | Decision-maker | Public contact route | Discovery |")
         L.append("|---|---|---|---|---|---|---|---|")
         for i, x in enumerate(ranked, 1):
             dm = x["decision_makers"][0] if x["decision_makers"] else None
             dm_s = f"{dm['name']}, {dm['title']}" if dm else f"unknown ({x.get('decision_maker_outcome', 'unrecorded')})"
-            why = "; ".join(f"{p['points']:+d} {p['rule']}" for p in x["score"]["components"])
-            why = why if len(why) <= 400 else why[:397] + "..."
+            contact = x.get("contact_intelligence") or {}
+            inboxes = contact.get("public_business_inboxes", [])
+            contact_s = (", ".join(f"{v['email']} (published, unverified)" for v in inboxes[:2])
+                         if inboxes else
+                         "contact page" if contact.get("public_contact_pages") else "not found")
             L.append(f"| {i} | {x['domain']} | {x['total']} | {x['tier']} | {x.get('company_type', 'n/a')} | "
-                     f"{why} | {dm_s} | {x['discovery']['method']} |")
+                     f"{dm_s} | {contact_s} | {x['discovery']['method']} |")
     L.append("")
     if man.get("policy_version"):
         L.append("## Policy-specific qualification evidence (top five ranked)")
