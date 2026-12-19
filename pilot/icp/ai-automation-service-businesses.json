@@ -5,7 +5,7 @@
   "name": "AI automation consultancy -> US service businesses",
   "description": "US local and professional service businesses where public customer intake processes may indicate a possible automation need, NOT current purchase intent.",
   "seller": "Fictional independent automation consultancy providing customer intake and workflow integrations.",
-  "notes": "ILLUSTRATIVE POLICY ONLY: fictional seller, unvalidated target market; no independent precision or purchase-intent claim. US-only geography evidence is incomplete. Draft generation disabled.",
+  "notes": "ILLUSTRATIVE POLICY ONLY: fictional seller, unvalidated target market; no independent precision or purchase-intent claim. US-only geography evidence is incomplete. Draft generation disabled. Problem-fit weights are experimental placeholders and do not indicate buying intent, budgets or project value.",
   "geography": {
     "countries": [
       "US"
@@ -191,5 +191,27 @@
   },
   "drafts": {
     "enabled": false
+  },
+  "problem_fit": {
+    "signals": [
+      {
+        "category": "manual_data_handling",
+        "points": 20,
+        "solution": "workflow_automation"
+      },
+      {
+        "category": "integration_gap",
+        "points": 25,
+        "solution": "system_integration"
+      },
+      {
+        "category": "operational_delay_or_backlog",
+        "points": 15,
+        "solution": "custom_operations_software"
+      }
+    ],
+    "cap_points": 40,
+    "possible_at": 15,
+    "strong_at": 30
   }
 }

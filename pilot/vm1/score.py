@@ -39,6 +39,7 @@ from functools import lru_cache
 from .evidence import ASSERTABLE_LEVELS, CORROBORATED, Evidence
 from .people import DecisionMaker
 from .policy import IcpPolicy, baseline_policy, load_policy
+from .problem_fit import score_problem_fit
 
 # Baseline (frontend-studio) tier thresholds, kept for callers that import them. policy.tiers is authoritative;
 # a test pins these to the baseline policy file.
@@ -67,6 +68,7 @@ class ScoreResult:
     # MANUAL_REVIEW = plausible but type/identity not established (missing information, not a rejection);
     # LOW_FIT = established target type, evidence-backed score below "possible"; QUALIFIED = possible/strong.
     disposition: str = ""
+    problem_fit: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -272,6 +274,15 @@ def _qualify(
 
     def add(rule: str, pts: int, evs: list[Evidence], note: str = "") -> None:
         res.components.append({"rule": rule, "points": pts, "evidence_ids": _ids(evs), "note": note})
+
+    # Operational problem fit is a separate dimension: it is inspectable but cannot
+    # add points to the company qualification score or bypass its identity gate.
+    res.problem_fit = score_problem_fit(evidence, pol.problem_fit)
+    pf = res.problem_fit
+    crit("problem_fit", pf["tier"],
+         f"separate operational problem-fit signal: {pf['tier']} "
+         + (f"(score {pf['score']})" if pf["score"] is not None else "(no score)"),
+         pf["evidence_ids"])
 
     # ---- identity -----------------------------------------------------------------------------------------------
     first = _first_ok(evidence, t.identity)
