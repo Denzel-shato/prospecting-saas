@@ -18,7 +18,7 @@ _PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
         "manual_data_handling",
         re.compile(
             r"\b(?:we|our team|our staff|our process)\b[^.!?]{0,100}?"
-            r"\b(?:still use spreadsheets?|manually (?:enter|copy|transfer|track|process|reconcile)|"
+            r"\b(?:still uses? spreadsheets?|manually (?:enter|copy|transfer|track|process|reconcile)|"
             r"manual data entry|re-?enter(?:ing)? data|re-?key(?:ing)? data|copy data between)\b",
             re.I,
         ),
