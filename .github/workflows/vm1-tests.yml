@@ -5,6 +5,7 @@ on:
     branches:
       - vm1-pilot-issue5-icp-foundation
       - vm1-engine6-v2-context-classification
+      - build/prospecting-system-engine-v1
     paths:
       - 'pilot/**'
       - '.github/workflows/vm1-tests.yml'
