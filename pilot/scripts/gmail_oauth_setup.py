@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import secrets
@@ -21,18 +23,18 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 EXPECTED_ACCOUNT = "denzelshato.business@gmail.com"
 
 
-def read_installed_client(path: Path) -> tuple[str, str, str]:
+def read_installed_client(path: Path) -> tuple[str, str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     client = data.get("installed") or data.get("web")
     if not client:
         raise SystemExit("OAuth JSON must contain an installed or web client.")
-    client_id, secret = client.get("client_id"), client.get("client_secret")
-    if not client_id or not secret:
-        raise SystemExit("OAuth JSON is missing client_id/client_secret.")
+    client_id = client.get("client_id")
+    if not client_id:
+        raise SystemExit("OAuth JSON is missing client_id.")
     redirects = client.get("redirect_uris") or []
     if redirects and REDIRECT_URI not in redirects and not any(x.startswith("http://localhost") for x in redirects):
         raise SystemExit("This client JSON does not allow a loopback redirect URI.")
-    return client_id, secret, client.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth")
+    return client_id, client.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth")
 
 
 def write_env(path: Path, values: dict[str, str]) -> None:
@@ -56,8 +58,12 @@ def main() -> int:
     parser.add_argument("--client-json", required=True, help="OAuth Desktop app JSON downloaded from Google Cloud")
     parser.add_argument("--env", default=str(Path(__file__).resolve().parents[1] / ".env"))
     args = parser.parse_args()
-    client_id, client_secret, auth_uri = read_installed_client(Path(args.client_json))
+    client_id, auth_uri = read_installed_client(Path(args.client_json))
     state = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(64)
+    code_challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(code_verifier.encode("ascii")).digest()
+    ).decode("ascii").rstrip("=")
     result = {"code": None, "error": None}
 
     class Handler(BaseHTTPRequestHandler):
@@ -90,6 +96,7 @@ def main() -> int:
         "access_type": "offline", "prompt": "consent",
         "include_granted_scopes": "true", "state": state,
         "login_hint": EXPECTED_ACCOUNT,
+        "code_challenge": code_challenge, "code_challenge_method": "S256",
     })
     url = auth_uri + ("&" if "?" in auth_uri else "?") + query
     print("A browser will open. Sign in as", EXPECTED_ACCOUNT,
@@ -102,7 +109,7 @@ def main() -> int:
         raise SystemExit("OAuth was not completed: " + str(result["error"] or "no authorization code"))
     payload = urlencode({
         "code": result["code"], "client_id": client_id,
-        "client_secret": client_secret, "redirect_uri": REDIRECT_URI,
+        "code_verifier": code_verifier, "redirect_uri": REDIRECT_URI,
         "grant_type": "authorization_code",
     }).encode()
     request = Request(TOKEN_URL, data=payload,
@@ -118,7 +125,6 @@ def main() -> int:
     env_path = Path(args.env).resolve()
     write_env(env_path, {
         "GMAIL_CLIENT_ID": client_id,
-        "GMAIL_CLIENT_SECRET": client_secret,
         "GMAIL_REFRESH_TOKEN": refresh,
         "GMAIL_SENDER_EMAIL": EXPECTED_ACCOUNT,
         "GMAIL_REPLY_TO": "hello@denzelshato.com",
