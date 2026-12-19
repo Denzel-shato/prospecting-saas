@@ -29,9 +29,7 @@ def daily_capacity_plan(labels: dict[str, dict], target: int = TARGET_SENDS_PER_
     if target < 1 or minimum_per_stage < 1:
         raise ValueError("target and minimum_per_stage must be positive")
 
-    rates = {}
     previous_positive: set[str] | None = None
-    previous_key: str | None = None
     stages = []
     product = 1.0
     ready = True
@@ -40,7 +38,6 @@ def daily_capacity_plan(labels: dict[str, dict], target: int = TARGET_SENDS_PER_
         if parent_id is None:
             eligible = {domain for domain, row in labels.items() if _yes_no(row.get(field))}
         else:
-            parent_field = dict((sid, f) for sid, f, _, _ in STAGES)[parent_id]
             eligible = {
                 domain for domain, row in labels.items()
                 if domain in (previous_positive or set())
@@ -60,9 +57,7 @@ def daily_capacity_plan(labels: dict[str, dict], target: int = TARGET_SENDS_PER_
             "rate": round(rate, 4) if rate is not None else None,
             "minimum_labels": minimum_per_stage, "sample_sufficient": enough,
         })
-        rates[stage_id] = rate
         previous_positive = positive
-        previous_key = stage_id
 
     projected = ceil(target / product) if ready and product > 0 else None
     return {
