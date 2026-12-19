@@ -415,7 +415,7 @@ def _parse(raw: dict, source_format: str) -> IcpPolicy:
     c = _Check()
     top = ("schema_version", "id", "policy_version", "name", "description", "geography", "size", "target_type",
            "screens", "type_profiles", "decision_makers", "tiers", "strong_requirements", "prequalify", "page_selection")
-    d = c.obj(raw, "policy", top, ("seller", "notes", "bonuses", "penalties", "drafts"))
+    d = c.obj(raw, "policy", top, ("seller", "notes", "bonuses", "penalties", "drafts", "problem_fit"))
     if d.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS:
         c.err("policy.schema_version", f"must be one of {SUPPORTED_SCHEMA_VERSIONS}, got {d.get('schema_version')!r}")
     pid = d.get("id")
