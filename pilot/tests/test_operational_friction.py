@@ -2,6 +2,7 @@ import unittest
 
 import tests.util as u
 from vm1.evidence import extract_evidence
+from vm1.score import score_company
 
 
 class OperationalFrictionTests(unittest.TestCase):
@@ -42,6 +43,16 @@ class OperationalFrictionTests(unittest.TestCase):
     def test_ignores_resolved_friction(self):
         s = u.snap("<p>We no longer manually enter customer data.</p>")
         self.assertEqual(self.claims(s), [])
+
+    def test_friction_signal_does_not_change_qualification_score(self):
+        from vm1.policy import baseline_policy
+        s = u.snap("<p>Our team still uses spreadsheets to track orders.</p>")
+        evidence = extract_evidence("acme.example", [s])
+        without_signal = [e for e in evidence if e.claim_type != "signal:operational_friction"]
+        with_signal = score_company(evidence, [], homepage_ok=True, policy=baseline_policy())
+        without_signal_result = score_company(without_signal, [], homepage_ok=True, policy=baseline_policy())
+        self.assertEqual((with_signal.total, with_signal.tier),
+                         (without_signal_result.total, without_signal_result.tier))
 
     def test_multiple_categories_are_separate_and_deterministic(self):
         s = u.snap("<p>Our team still uses spreadsheets to track orders. Our systems do not sync customer updates.</p>")
