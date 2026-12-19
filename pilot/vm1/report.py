@@ -15,7 +15,7 @@ BENCHMARKS = {  # reference benchmarks from docs/VM1-START-HERE.md; NOT adopted 
     "top20_relevance": 0.70, "reachable_sites": 0.95, "own_site_home_and_secondary": 0.80,
     "duplicates": 0.02, "false_strong": 0.15, "decision_maker_top1": 0.70, "wrong_person": 0.05,
 }
-LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "notes"]
+LABEL_FIELDS = ["domain", "relevant", "us_based", "decision_maker_correct", "problem_confirmed", "solution_fit", "commercial_target_fit", "value_band", "buyer_access_confirmed", "urgency_confirmed", "outreach_status", "positive_reply", "meeting_booked", "proposal_requested", "project_won", "notes"]
 
 
 def load_run(run_dir: str | Path) -> dict:
@@ -118,6 +118,16 @@ def compute_metrics(run: dict, labels: dict[str, dict] | None = None) -> dict:
                                       if l.get("value_band") in ("below_1500", "1500_9999", "10000_plus", "unknown"))
     m["buyer_access_labeled"] = sum(1 for l in labels.values() if l.get("buyer_access_confirmed") in ("y", "n"))
     m["urgency_labeled"] = sum(1 for l in labels.values() if l.get("urgency_confirmed") in ("y", "n"))
+    m["outreach_status_labeled"] = sum(1 for l in labels.values()
+                                           if l.get("outreach_status") in ("replied", "no_reply", "not_contacted"))
+    m["positive_reply_labeled"] = sum(1 for l in labels.values() if l.get("positive_reply") in ("y", "n"))
+    m["positive_replies"] = sum(1 for l in labels.values() if l.get("positive_reply") == "y")
+    m["meetings_labeled"] = sum(1 for l in labels.values() if l.get("meeting_booked") in ("y", "n"))
+    m["meetings_booked"] = sum(1 for l in labels.values() if l.get("meeting_booked") == "y")
+    m["proposals_labeled"] = sum(1 for l in labels.values() if l.get("proposal_requested") in ("y", "n"))
+    m["proposals_requested"] = sum(1 for l in labels.values() if l.get("proposal_requested") == "y")
+    m["wins_labeled"] = sum(1 for l in labels.values() if l.get("project_won") in ("y", "n"))
+    m["projects_won"] = sum(1 for l in labels.values() if l.get("project_won") == "y")
     m["labels_provided"] = len(labels)
     return m
 
@@ -277,6 +287,27 @@ def render_report(run: dict, m: dict) -> str:
     L.append("- Verified project-value bands (human supplied only): " +
              (", ".join(f"{k}={v}" for k, v in sorted(m["value_band_counts"].items())) or "not measured") + ".")
     L.append("- Budget, urgency, buyer access, financial impact and willingness to pay are never inferred from website evidence.")
+    L.append("")
+    L.append("## Campaign prioritisation (triage score, not prediction)")
+    priority_rows = sorted(
+        [x for x in comps if x.get("prioritisation")],
+        key=lambda x: (-x["prioritisation"]["score"], x["domain"]))[:20]
+    L.append("P1/P2/P3/P4 are research-review bands only. They are not reply probabilities, valuations or send approvals.")
+    L.append("| # | Domain | Priority | Score | Qualification | Problem fit | Scope | Decision-maker |")
+    L.append("|---|---|---:|---:|---|---|---|---|")
+    for i, x in enumerate(priority_rows, 1):
+        p = x["prioritisation"]
+        L.append(f"| {i} | {x['domain']} | {p['band']} | {p['score']}/100 | {p['qualification_tier']} | "
+                 f"{p['problem_fit_tier']} | {p['scope_class']} | {p['decision_maker_visibility']} |")
+    L.append("")
+    L.append("### Human-confirmed outreach outcomes")
+    L.append(f"- Outreach status labeled: {m['outreach_status_labeled']}.")
+    L.append(f"- Positive replies: {_frac(m['positive_replies'], m['positive_reply_labeled'])}.")
+    L.append(f"- Meetings booked: {_frac(m['meetings_booked'], m['meetings_labeled'])}.")
+    L.append(f"- Proposals requested: {_frac(m['proposals_requested'], m['proposals_labeled'])}.")
+    L.append(f"- Projects won: {_frac(m['projects_won'], m['wins_labeled'])}.")
+    L.append("These are measured only from explicitly completed human labels; unlabeled records are not treated as failures.")
+    L.append("Reply likelihood remains unpredicted until a sufficiently large, representative outreach outcome dataset is collected and calibrated.")
     L.append("")
     L.append("## Ranked top 20")
     ranked = sorted([x for x in comps if x["total"] is not None], key=lambda x: (-x["total"], x["domain"]))[:20]
