@@ -1,0 +1,17 @@
+name: Paired evidence check
+on:
+  push:
+    branches: [build/live-research-experiment-02]
+    paths: ['.github/workflows/live-evidence-check.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: pilot
+        run: python3 -m vm1.live_research --out "$RUNNER_TEMP/report.json" --limit 24 --offset 1
