@@ -18,7 +18,7 @@ from .operations import _RESEARCH_HINTS, research_hints
 
 IMPACT = re.compile(r"\b(?:availability|in[- ]stock|out of stock|backorders?|refunds?|"
                     r"delays?|missed calls?|overloaded|backlog|cannot guarantee)\b", re.I)
-STALE = re.compile(r"\b(?:fixed|resolved|no longer|were not able|previously|used to|formerly)\b", re.I)
+STALE = re.compile(r"\b(?:fixed(?![\s-]+(?:price|pricing|rate|fee|cost|date|time|schedule|term|duration)s?\b)|resolved|no longer|were not able|previously|used to|formerly)\b", re.I)
 
 
 TEMPORARY = re.compile(r"\b(?:temporary|temporarily|relocation|until further notice|holiday closure|storm damage)\b", re.I)

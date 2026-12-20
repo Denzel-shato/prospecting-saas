@@ -1,5 +1,7 @@
 # Hybrid research pilot
 
+See [Commercial research](COMMERCIAL-RESEARCH.md) for the compact model and problem-led scan.
+
 The optional model reads first-party website passages before the market scanner discards a site. Existing rules still decide whether to start buyer research. Model findings remain separate and never generate outreach. The purpose of this phase is to measure the quality of both paths.
 
 ## What was tested
