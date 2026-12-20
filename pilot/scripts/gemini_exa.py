@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import ssl
 import sys
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from http.client import HTTPException, IncompleteRead
+import socket
 from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, Request
 
 from vm1.ai_research import ResearchUnavailable, public_url
@@ -42,14 +44,24 @@ def post(provider, key, body):
     api = build_opener(NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
     try:
         with api.open(req,timeout=90) as reply:
-            result = json.loads(reply.read(8_000_000))
+            raw = reply.read(8_000_001)
+            if len(raw)>8_000_000:
+                raise ResearchUnavailable(f"{provider} response exceeded 8 MB.")
+            result = json.loads(raw)
             if not isinstance(result,dict):
                 raise ValueError
             return result
     except HTTPError as exc:
-        raise ResearchUnavailable(f"{provider} HTTP {exc.code}. Check access, model or quota.") from None
-    except (OSError,ValueError):
-        raise ResearchUnavailable(f"{provider} request failed. No automatic retry.") from None
+        raise ResearchUnavailable(f"{provider} HTTP {exc.code}.") from None
+    except (OSError,ValueError,HTTPException) as exc:
+        cause = exc.reason if isinstance(exc,URLError) else exc
+        reason = next((label for kind,label in (
+            (TimeoutError,"timeout"), (ssl.SSLCertVerificationError,"certificate verification failed"),
+            (ssl.SSLError,"TLS failure"), (socket.gaierror,"DNS failure"),
+            ((ConnectionError,IncompleteRead),"connection interrupted"),
+            (ValueError,"invalid JSON response"), (HTTPException,"invalid HTTP response")
+        ) if isinstance(cause,kind)), "network failure "+type(cause).__name__)
+        raise ResearchUnavailable(f"{provider} {reason}.") from None
 
 
 def save(path,data):
