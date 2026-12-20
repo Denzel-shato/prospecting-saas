@@ -1,6 +1,8 @@
 # VM1 pilot (disposable local prototype)
 
-Scope: one ICP (`icp/frontend-studio.json`), discovery from the ICP alone, own-site evidence, transparent
+For the current discovery-to-review workflow see [Operations outreach](../docs/OPERATIONS-OUTREACH.md). The optional [Gmail delivery queue](../docs/GMAIL-DELIVERY-SETUP.md) runs separately.
+
+Original pilot scope included one ICP (`icp/frontend-studio.json`), discovery from the ICP alone, own-site evidence, transparent
 scoring, publicly named decision-makers, **unsent** drafts. No Gmail, no sending, no paid APIs, no Phase 1.
 Python 3.11+, **standard library only** (no installs).
 

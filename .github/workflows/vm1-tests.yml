@@ -14,6 +14,7 @@ on:
       - build/prospecting-system-contact-intelligence-v1
       - build/prospecting-system-approval-compliance-v1
       - build/prospecting-system-gmail-delivery-v1
+      - build/prospecting-system-outreach-v1
     paths:
       - 'pilot/**'
       - '.github/workflows/vm1-tests.yml'
