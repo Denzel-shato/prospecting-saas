@@ -20,6 +20,7 @@ from vm1.problem_first import page
 from vm1.scan_metrics import ObservedFetcher
 
 FLASH = "gemini-3.8-flash"
+BACKUP = "gemini-3.6-flash"
 MODELS = (MODEL, FLASH)
 COUNTRIES = ["USA", "UK", "Canada", "Australia"]
 SECTORS = ["manufacturing", "distribution", "equipment hire", "repair", "agriculture",
@@ -266,11 +267,26 @@ def original_diagnostics(folder,report,cached=None):
     return results
 
 
-def compare(client,report,cached=None):
+def passed(result):
+    pair = result["requested_models"]
+    return (len(set(pair))==2 and not result["unavailable"]
+            and set(result["models"])==set(pair)
+            and all(result["models"][m]["passed"] for m in pair))
+
+
+def compare(client,report,cached=None,reviewer=FLASH,checkpoint=None):
     prior,items,cases = comparison_cases(report,cached)
-    comparison = dict(input_hash=digest(cases),missing_evidence=[d for d,x in prior if not x],models={})
-    for model in MODELS:
-        scores = rated(client,model,cases)
+    require(reviewer in (FLASH,BACKUP),"Unsupported reviewer")
+    comparison = dict(input_hash=digest(cases),missing_evidence=[d for d,x in prior if not x],
+                      requested_models=[MODEL,reviewer],models={},unavailable={},disagreements=None)
+    for model in comparison["requested_models"]:
+        try:
+            scores = rated(client,model,cases)
+        except ResearchUnavailable as exc:
+            comparison["unavailable"][model] = str(exc)
+            if checkpoint:
+                checkpoint(comparison)
+            continue
         rows = {name:r for (name,_,_),r in zip(items,scores)}
         def count(kind,label):
             return sum(r["label"]==label for (_,_,k),r in zip(items,scores) if k==kind)
@@ -286,17 +302,21 @@ def compare(client,report,cached=None):
             passed=tp==3 and fp==0 and count("project","project")==1
                    and not any(name.startswith("control-") for name in holds)
                    and not any(r.get("repair_error") for r in scores))
+        if checkpoint:
+            checkpoint(comparison)
+    if comparison["unavailable"]:
+        return comparison
     comparison["disagreements"] = [name for name,_,_ in items if len({
         m["rows"][name]["label"] for m in comparison["models"].values()})>1]
     return comparison
 
 
-def plan(client, history):
+def plan(client, history,reviewer=FLASH):
     sectors = [x for x in SECTORS if x not in {h["sector"] for h in history}]
     countries = [x for x in COUNTRIES if x not in {h["country"] for h in history}] or COUNTRIES
     schema = obj(sector=dict(type="string",enum=sectors),
                  country=dict(type="string",enum=countries),niche=S,query=S,why=S)
-    result = ask(client,FLASH,schema,
+    result = ask(client,reviewer,schema,
         """Choose a fresh niche of established non-software SMBs and one public Exa search.
         Use the available sector and country. Avoid laundry, linen, software vendors and lead lists.
         Find operator-owned ordering instructions, service notices or actual operating updates.
@@ -324,11 +344,11 @@ def indices(answer,key,length,limit):
     return picks
 
 
-def shortlist(client,market,hits,limit):
+def shortlist(client,market,hits,limit,reviewer=FLASH):
     if not hits:
         return []
     cards = [dict(url=h["url"],title=h["title"],text=h["text"][:700]) for h in hits]
-    answer = ask(client,FLASH,obj(picks=array(I)),
+    answer = ask(client,reviewer,obj(picks=array(I)),
         """Pick up to limit page IDs for distinct operating businesses matching this market.
         Reject vendors, directories, chains too large for the brief, and previous laundry niches.
         Prefer evidence-rich operational pages. An admission is not required at this stage.
@@ -393,7 +413,7 @@ class Site:
                 for key in ("failure","consequence","scale") if (n:=score[key])}
 
 
-def follow(client,sites,buyer=False):
+def follow(client,sites,buyer=False,reviewer=FLASH):
     batches = []
     for site in sites:
         urls = site.options()
@@ -406,7 +426,7 @@ def follow(client,sites,buyer=False):
             if buyer else "Choose pages to investigate operational failures, consequences, and prior fixes. "
             "Prefer original notices, procedures and FAQs over generic marketing.")
     limit = 1 if buyer else 2
-    response = ask(client,FLASH,obj(choices=array(obj(domain=S,picks=array(I)))),
+    response = ask(client,reviewer,obj(choices=array(obj(domain=S,picks=array(I)))),
                    task+" Return at most limit link IDs per domain. Skip irrelevant links.",
                    limit=limit,sites=batches)
     choices = response.get("choices")
@@ -421,7 +441,7 @@ def follow(client,sites,buyer=False):
             site.read(urls[i-1])
 
 
-def buyers(client,sites):
+def buyers(client,sites,reviewer=FLASH):
     """The model identifies public staff cards. The host checks literal attribution."""
     cards = {}
     for site in sites:
@@ -439,7 +459,7 @@ def buyers(client,sites):
             cards[site.domain] = evidence
     if not cards:
         return {}
-    answer = ask(client,FLASH,obj(people=array(obj(domain=S,start=I,end=I,name=S,role=S,email=S))),
+    answer = ask(client,reviewer,obj(people=array(obj(domain=S,start=I,end=I,name=S,role=S,email=S))),
         """Identify at most one current owner or operations decision maker per domain.
         Select one to three consecutive lines of a single explicit staff card. Use literal name and
         role. Exclude customers, testimonials and former staff. Email must be empty unless explicitly
@@ -471,12 +491,12 @@ def buyers(client,sites):
     return found
 
 
-def investigate(client,sites):
-    follow(client,sites)
+def investigate(client,sites,reviewer=FLASH):
+    follow(client,sites,reviewer=reviewer)
     available = [s for s in sites if s.lines]
     cases = [s.case(i) for i,s in enumerate(available,1)]
     assessments = {s.domain:{} for s in sites}
-    for model in MODELS:
+    for model in (MODEL,reviewer):
         if cases:
             for site,score in zip(available,rated(client,model,cases)):
                 assessments[site.domain][model] = dict(score,citations=site.citations(score))
@@ -505,8 +525,8 @@ def investigate(client,sites):
             status = "no_supported_gap"
         rows.append(dict(domain=site.domain,status=status,assessments=scores,attempts=site.attempts,
                          leaders=[],budget="unknown",outreach="hold"))
-    follow(client,finalists,buyer=True)
-    people = buyers(client,finalists)
+    follow(client,finalists,buyer=True,reviewer=reviewer)
+    people = buyers(client,finalists,reviewer)
     for site,row in zip(sites,rows):
         if site in finalists:
             row["leaders"] = people.get(site.domain,[])
@@ -525,9 +545,13 @@ def summary(report):
                 interruption=report.get("interruption"))
 
 
-def run_rounds(client,exa,fetcher,folder,prior):
+def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
+    if reviewer!=FLASH:
+        folder = folder/reviewer
+        folder.mkdir(exist_ok=True)
     target = folder/"field-report.json"
     report = json.loads(target.read_text()) if target.exists() else dict(history=[],results=[])
+    report["models"] = [MODEL,reviewer]
     report["interruption"] = None
     exa.reviewed.update(r["domain"] for r in prior["results"]+report["results"])
     pending = folder/"pending.json"
@@ -535,7 +559,7 @@ def run_rounds(client,exa,fetcher,folder,prior):
         while len(report["history"])<6 and len(report["results"])<LIMIT:
             if exa.count("exa")>=MAX_EXA and not pending.exists():
                 break
-            market = json.loads(pending.read_text()) if pending.exists() else plan(client,report["history"])
+            market = json.loads(pending.read_text()) if pending.exists() else plan(client,report["history"],reviewer)
             if any(h["sector"]==market["sector"] for h in report["history"]):
                 pending.unlink(missing_ok=True)
                 continue
@@ -543,13 +567,13 @@ def run_rounds(client,exa,fetcher,folder,prior):
             print("Researching",market["sector"],market["country"],flush=True)
             hits = []
             exa.search(market["query"],hits)
-            selected = shortlist(client,market,hits,min(4,LIMIT-len(report["results"])))
+            selected = shortlist(client,market,hits,min(4,LIMIT-len(report["results"])),reviewer)
             sites = []
             for domain,url in selected:
                 site = Site(domain,fetcher)
                 site.read(url)
                 sites.append(site)
-            rows = investigate(client,sites)
+            rows = investigate(client,sites,reviewer)
             exa.reviewed.update(s.domain for s in sites)
             report["results"].extend(rows)
             report["history"].append(dict(market,eligible_hits=len(hits),reviewed=len(rows),
@@ -568,6 +592,8 @@ def main():
     import fcntl
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    parser.add_argument("--backup",action="store_true",help="Use Gemini 3.6 Flash instead of 3.8 for this run.")
+    mode.add_argument("--offline",action="store_true",help="Show corrected ratings already cached, without API calls.")
     mode.add_argument("--cached",action="store_true",help="Show old control labels offline only.")
     mode.add_argument("--compare",action="store_true",help="Two Gemini reviews only. No Exa calls.")
     mode.add_argument("--live",action="store_true",help="Require a passing comparison before fresh searches.")
@@ -588,24 +614,48 @@ def main():
         old = original_diagnostics(ROOT/"phase2",prior,cache)
         print("Original labels only, not validated scores:",json.dumps(old,indent=2))
         return
-    if not (args.compare or args.live):
+    if not (args.compare or args.live or args.offline):
         return
     folder = ROOT/"phase2"
     folder.mkdir(exist_ok=True)
-    output = folder/"comparison-refs.json"
-    try:
-        import certifi
-        os.environ["SSL_CERT_FILE"]=certifi.where()
-    except ImportError:
-        pass
-    require(sys.stdin.isatty(),"Use an interactive Terminal.")
-    key = getpass("Free-tier Gemini key (hidden): ").strip()
-    require(key.isascii() and key.isprintable() and key and " " not in key,"Invalid key.")
-    client = Trial(folder,key,"")
-    result = compare(client,prior,cache)
-    result["cached_domains"] = sorted(cache)
-    result["inputs"] = dict(cases)
-    save(output,result)
+    reviewer = BACKUP if args.backup else FLASH
+    suffix = "-backup" if args.backup else ""
+    if args.offline:
+        suffix += "-offline"
+    output = folder/("comparison-refs"+suffix+".json")
+    if args.offline:
+        class Offline:
+            def call(self,provider,body):
+                target = folder/(provider+"-"+digest(body)+".json")
+                require(target.is_file(),"No matching cached response")
+                return json.loads(target.read_text())
+        client = Offline()
+    else:
+        try:
+            import certifi
+            os.environ["SSL_CERT_FILE"]=certifi.where()
+        except ImportError:
+            pass
+        require(sys.stdin.isatty(),"Use an interactive Terminal.")
+        key = getpass("Free-tier Gemini key (hidden): ").strip()
+        require(key.isascii() and key.isprintable() and key and " " not in key,"Invalid key.")
+        client = Trial(folder,key,"")
+
+    def checkpoint(data):
+        save(output,dict(data,cached_domains=sorted(cache),inputs=dict(cases),passed=passed(data)))
+
+    print("Comparing",MODEL,"and",reviewer,flush=True)
+    result = compare(client,prior,cache,reviewer,checkpoint)
+    checkpoint(result)
+    for model,reason in result["unavailable"].items():
+        print(model,"unavailable",reason)
+    def labels(name):
+        for m in result["requested_models"]:
+            if m in result["unavailable"]:
+                yield "unavailable"
+            else:
+                yield result["models"][m]["rows"].get(name,{}).get("label","missing")
+
     for model,data in result["models"].items():
         for name,row in data["rows"].items():
             if row.get("repair_error"):
@@ -613,16 +663,15 @@ def main():
         print(model,json.dumps({k:v for k,v in data.items() if k!="rows"}))
     for i,(text,expected) in enumerate(CONTROLS):
         name = f"control-{i}"
-        print(name,expected,*(m["rows"][name]["label"] for m in result["models"].values()))
-    print("Disagreements",result["disagreements"])
+        print(name,expected,*labels(name))
+    print("Disagreements",result["disagreements"] if not result["unavailable"] else "comparison incomplete")
     print("Comparison saved",output.resolve())
-    print("Controls passed", all(x["passed"] for x in result["models"].values()))
+    print("Controls passed",passed(result) if not result["unavailable"] else "incomplete")
     for domain in dict(cases):
-        print(domain,*(m["rows"].get(domain,{}).get("label","missing") for m in result["models"].values()))
-    if args.compare:
+        print(domain,*labels(domain))
+    if args.compare or args.offline:
         return
-    require(all(x["passed"] for x in result["models"].values()),
-            "Control cases failed. No fresh searches. Review comparison.json.")
+    require(passed(result),"Comparison incomplete or controls failed. No fresh searches.")
     require(not ledger.usage()["unresolved_exa"] and ledger.count("exa")<MAX_EXA,
             "No available confirmed Exa allowance.")
     if input("Use remaining Exa credits for up to six searches? Type YES: ")!="YES":
@@ -636,7 +685,7 @@ def main():
         ledger.excluded.update(canonical_domain(line.strip()) for line in path.read_text().splitlines()
                                if line.strip())
         require(None not in ledger.excluded,"Check the exclusion file.")
-    report = run_rounds(client,ledger,ObservedFetcher(timeout=10),folder,prior)
+    report = run_rounds(client,ledger,ObservedFetcher(timeout=10),folder,prior,reviewer)
     print(json.dumps(report["summary"],indent=2))
     print("Research only. Report saved", (folder/"field-report.json").resolve())
 
