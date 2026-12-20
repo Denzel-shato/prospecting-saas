@@ -276,6 +276,10 @@ def run(rows, excluded, fetcher, limit, judge=None, pages=3):
         counts["gained"] += int(not item["first_page_rule"] and bool(item["findings"]))
         counts["lost"] += int(item["first_page_rule"] and not item["findings"])
     pending = {p["domain"] for p in pool[limit:]}
+    results.sort(key=lambda row: (row.get("review_queue") != "priority",
+                                   row["status"] != "research_only",
+                                   not any(p.get("published_email") for p in row.get("leaders", [])),
+                                   not row.get("role_inbox")))
     return dict(pool=len(pool), results=results, summary=dict(stats),
                 pending=[r for r in rows if canonical_domain(r.get("url")) in pending
                          and safe(r["url"], canonical_domain(r["url"]))],
@@ -336,10 +340,15 @@ def main():
         from .compact_judge import CompactJudge
         judge = CompactJudge(args.gguf)
     sources = {"done":completed}
-    if not args.current_only:
+    parked = []
+    if args.current_only:
+        parked = [r for r in rows if r["source"] != "current"]
+        rows = [r for r in rows if r["source"] == "current"]
+    else:
         seeds, sources = discover(args.offset, completed)
         rows.extend(seeds)
     report = run(rows, excluded, ObservedFetcher(timeout=8), args.limit, judge, args.pages)
+    report["pending"].extend(parked)
     report["sources"] = sources
     report["visited_domains"] = sorted(visited | set(report["visited_domains"]))
     report["incomplete"] = bool(not args.current_only and (sources["completed_queries"] != len(PHRASES)

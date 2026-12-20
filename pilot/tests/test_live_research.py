@@ -154,3 +154,32 @@ class LiveTests(unittest.TestCase):
             search.assert_called_once_with(phrases=list(PHRASES[3:]))
             discover(0,PHRASES)
             self.assertEqual(search.call_count,1)
+
+    def test_current_only_private_cli(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import os
+        from vm1.live_research import main
+        old = os.umask(0o077)
+        self.addCleanup(os.umask,old)
+        with TemporaryDirectory() as folder:
+            csv = Path(folder)/"current.csv"
+            out = Path(folder)/"new.json"
+            previous = Path(folder)/"previous.json"
+            previous.write_text(json.dumps(dict(visited_domains=[],pending=[
+                dict(url="https://other.example/",source="archive")])))
+            csv.write_text("url,name\n"+ROOT+",Pine\n")
+            fetch = Fetch({ROOT:"<p>"+GAP+"</p>"})
+            log = StringIO()
+            with patch("sys.argv",["research","--current",str(csv),"--current-only",
+                                   "--continue-from",str(previous),"--out",str(out)]), \
+                 patch("vm1.live_research.discover") as discover_mock, \
+                 patch("vm1.live_research.ObservedFetcher",return_value=fetch),redirect_stdout(log):
+                main()
+            discover_mock.assert_not_called()
+            self.assertEqual(fetch.calls,[ROOT])
+            self.assertNotIn("pine",log.getvalue())
+            self.assertEqual(json.loads(out.read_text())["pending"][0]["source"],"archive")
+            self.assertEqual(out.stat().st_mode & 0o077,0)
