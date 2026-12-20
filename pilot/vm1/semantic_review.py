@@ -52,7 +52,7 @@ def decide(text, judge, reviewer=None):
     return "investigate"
 
 
-def assess_pages(domain, snapshots, judge, limit=6):
+def assess_pages(domain, snapshots, judge, limit=6, passage_rank=None):
     """Read bounded, verbatim first-party passages independently of keyword hits."""
     from collections import Counter
     from itertools import zip_longest
@@ -73,8 +73,9 @@ def assess_pages(domain, snapshots, judge, limit=6):
                 continue
             seen.add(text)
             eligible.append((snap, text))
-        # Longer descriptions first. Reserve capacity for each page.
-        groups.append(sorted(eligible, key=lambda pair: -len(pair[1])))
+        # Reserve capacity for each page. Use length only as a tiebreaker for targeted scans.
+        groups.append(sorted(eligible, key=lambda pair: (
+            -passage_rank(pair[1]) if passage_rank else 0, -len(pair[1]))))
     counts, findings = Counter(), []
     examined = 0
     for group in zip_longest(*groups):

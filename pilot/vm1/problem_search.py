@@ -23,12 +23,12 @@ class ArchiveClient(ApiClient):
     ALLOWED_HOSTS = frozenset({"arquivo.pt"})
 
 
-def search(client=None, sleep=time.sleep):
+def search(client=None, sleep=time.sleep, phrases=QUERIES):
     require_zero_cost("arquivo_pt", FREE_KEYLESS)
     client = client or ArchiveClient(timeout=30, max_bytes=2_000_000)
     rows, queries = [], []
     retry_available = True
-    for i, query in enumerate(QUERIES):
+    for i, query in enumerate(phrases):
         if i:
             sleep(2)
         url = "https://arquivo.pt/textsearch?" + urlencode(

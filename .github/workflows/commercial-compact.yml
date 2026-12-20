@@ -1,0 +1,24 @@
+name: Compact live research check
+on:
+  push:
+    branches: [build/commercial-compact-pilot-01]
+    paths: ['.github/workflows/commercial-compact.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: pilot
+        run: |
+          CMAKE_BUILD_PARALLEL_LEVEL=3 CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_CUDA=OFF" pip install -q llama-cpp-python==0.3.16
+          curl -fLsS --retry 1 https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf -o /tmp/q.gguf
+          echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  /tmp/q.gguf" | sha256sum -c -
+          /usr/bin/time -f 'peak_kib=%M elapsed=%e' python -m vm1.commercial_scan --gguf /tmp/q.gguf --screen 40 --visit 8 --out "$RUNNER_TEMP/scan.json"
