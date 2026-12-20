@@ -46,6 +46,7 @@ class RunConfig:
     max_secondary: int = 4
     draft_count: int = 10
     extra: dict = field(default_factory=dict)
+    excluded_domains: frozenset[str] = frozenset()
 
 
 def _now() -> str:
@@ -260,6 +261,9 @@ def research_company(cand: Candidate, fetcher: PoliteFetcher,
         "people_pages_inaccessible" if people_pages else "no_people_page_fetched")
     # Campaign triage is independent of ICP qualification and carries no reply/budget prediction.
     rec["prioritisation"] = prioritise_company(rec)
+    if policy.id == "denzel-operations-us-v1":
+        from .operations import research_hints
+        rec["research_hints"] = research_hints(key, snaps)
     return rec
 
 
@@ -385,6 +389,11 @@ def run_pipeline(cfg: RunConfig, adapters: list[Adapter], fetcher: PoliteFetcher
 
     # 2. canonicalize / dedup / select
     pool, rejected, possible_same = dedup(discovered)
+    if cfg.excluded_domains:
+        rejected.extend({"name": c.name, "url": c.url, "domain": c.domain,
+                         "reason": "prior_campaign", "method": c.discovery_method}
+                        for c in pool if c.domain in cfg.excluded_domains)
+        pool = [c for c in pool if c.domain not in cfg.excluded_domains]
     ranked_pool, priority_info = prioritize_pool(pool, cfg.seed, policy)
 
     # 3. research: best-first until `max_candidates` companies are assessed; failed attempts are backfilled
