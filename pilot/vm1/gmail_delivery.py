@@ -44,6 +44,7 @@ class GmailConfig:
     daily_limit: int = 10
     per_run_limit: int = 5
     database_path: str = "vm1-data/delivery.sqlite3"
+    client_secret: str = ""
 
     @classmethod
     def from_env(cls) -> "GmailConfig":
@@ -64,6 +65,7 @@ class GmailConfig:
             refresh_token=os.environ["GMAIL_REFRESH_TOKEN"],
             sender_email=normalize_email(os.environ["GMAIL_SENDER_EMAIL"]),
             reply_to=normalize_email(os.environ["GMAIL_REPLY_TO"]),
+            client_secret=os.environ.get("GMAIL_CLIENT_SECRET", ""),
             daily_limit=daily,
             per_run_limit=per_run,
             database_path=os.environ.get("GMAIL_DELIVERY_DB", "vm1-data/delivery.sqlite3"),
@@ -133,6 +135,7 @@ def _refresh_access_token(config: GmailConfig) -> str:
         "client_id": config.client_id,
         "refresh_token": config.refresh_token,
         "grant_type": "refresh_token",
+        **({"client_secret": config.client_secret} if config.client_secret else {}),
     }).encode()
     req = Request(TOKEN_URL, data=payload, headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
