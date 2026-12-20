@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import field_trial as ft
 from tests.test_live_research import Fetch, ROOT
@@ -14,7 +14,9 @@ OLD = {"results":[dict(domain="pine.example",url=ROOT,ai_verdict="secret",findin
 
 
 def score(i,label="problem",failure=1,consequence=1,scale=0):
-    return dict(id=i,label=label,failure=failure,consequence=consequence,scale=scale,
+    def ref(n):
+        return "NONE" if type(n) is int and n==0 else f"L{n}"
+    return dict(id=i,label=label,failure_ref=ref(failure),consequence_ref=ref(consequence),scale_ref=ref(scale),
                 reason="Demonstration",counter="An alternative exists",alternative="Email alerts",
                 question="What is the monthly impact?")
 
@@ -44,7 +46,7 @@ class FieldTests(unittest.TestCase):
             labels=dict(ft.CONTROLS)
             rows=[]
             for case in cases:
-                target=labels.get(case["lines"]["1"])
+                target=labels.get(case["lines"]["L1"])
                 label={"positive":"problem","negative":"pass","project":"project"}.get(target,"unknown")
                 rows.append(score(case["id"],label))
             return gem(dict(rows=rows))
@@ -155,7 +157,7 @@ class FieldTests(unittest.TestCase):
         original=[score(i) for i in range(1,23)]
         original[13]=score(14,scale=14)
         self.send.return_value=gem(dict(rows=original))
-        ft.ask(self.client,ft.MODEL,ft.SCORES,ft.RUBRIC,businesses=cases)
+        ft.request_ratings(self.client,ft.MODEL,cases)
         self.send.reset_mock()
         self.send.return_value=gem(dict(rows=[score(14,scale=1)]))
         restarted=ft.Trial(self.path,"fake","",self.send)
@@ -168,8 +170,8 @@ class FieldTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in subset],[14])
         self.assertEqual(rows[13]["scale"],1)
         self.assertTrue(rows[13]["repaired"])
-        self.assertEqual(rows[13]["validation_issues"]["scale"]["received"],14)
-        self.assertEqual(rows[:13]+rows[14:],original[:13]+original[14:])
+        self.assertIn("scale",rows[13]["validation_issues"])
+        self.assertEqual([r["scale"] for r in rows[:13]+rows[14:]],[0]*21)
         self.assertEqual(ft.rated(restarted,ft.MODEL,cases),rows)
         self.assertEqual(self.send.call_count,1)
 
@@ -179,7 +181,7 @@ class FieldTests(unittest.TestCase):
             expected=dict(ft.CONTROLS)
             rows=[]
             for c in data["businesses"]:
-                category=expected[c["lines"]["1"]]
+                category=expected[c["lines"]["L1"]]
                 label={"positive":"problem","negative":"pass","project":"project"}[category]
                 rows.append(score(c["id"],label,scale=2 if category=="negative" else 0))
             return gem(dict(rows=rows))
@@ -196,7 +198,45 @@ class FieldTests(unittest.TestCase):
             client=Mock()
             client.call.side_effect=[dict(rows=[score(1),score(2,failure=-1)]),repair]
             rows=ft.rated(client,ft.MODEL,cases)
-            self.assertEqual(rows[0],score(1))
+            self.assertEqual((rows[0]["id"],rows[0]["failure"],rows[0]["label"]),(1,1,"problem"))
             self.assertEqual(rows[1]["hold"],"invalid_rating")
             self.assertEqual(rows[1]["id"],2)
             self.assertEqual(client.call.call_count,2)
+
+    def test_metric_values_cannot_be_references(self):
+        cases=[dict(id=i,lines={1:ft.CONTROLS[i+3][0]}) for i in (1,2,3)]
+        self.send.return_value=gem(dict(rows=[score(i,scale=1) for i in (1,2,3)]))
+        rows=ft.rated(self.client,ft.MODEL,cases)
+        self.assertEqual([r["scale"] for r in rows],[1,1,1])
+        body=self.send.call_args.args[2]
+        fields=body["response_format"]["schema"]["properties"]["rows"]["items"]["properties"]
+        for key in ("failure_ref","consequence_ref","scale_ref"):
+            self.assertEqual(fields[key],{"type":"string","enum":["NONE","L1"]})
+        for i,quantity in enumerate((18,27,2),1):
+            bad=dict(score(i),scale_ref=quantity)
+            client=Mock()
+            client.call.return_value=dict(rows=[bad])
+            result=ft.rated(client,ft.FLASH,[cases[i-1]])
+            self.assertEqual(result[0]["hold"],"invalid_rating")
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_transient_503_retries_once(self,sleep):
+        self.send.side_effect=[ResearchUnavailable("gemini HTTP 503. Service unavailable"),gem(dict(rows=[score(1)]))]
+        rows=ft.rated(self.client,ft.FLASH,[dict(id=1,lines={1:TEXT})])
+        self.assertEqual(rows[0]["label"],"problem")
+        self.assertEqual(self.send.call_count,2)
+        sleep.assert_called_once_with(5)
+
+    def test_offline_original_labels_do_not_authorize_anything(self):
+        _,items,cases=ft.comparison_cases(OLD)
+        rows=[]
+        for c,(name,_,_) in zip(cases,items):
+            row=dict(score(c["id"]),failure=1,consequence=1,scale=18 if name=="control-4" else 0)
+            rows.append(row)
+        self.send.return_value=gem(dict(rows=rows))
+        ft.ask(self.client,ft.MODEL,ft.SCORES,ft.RUBRIC,businesses=cases)
+        self.send.reset_mock()
+        old=ft.original_diagnostics(self.path,OLD)
+        self.assertEqual(old[ft.MODEL]["control-4"],dict(original_label="problem",invalid_fields=["scale"]))
+        self.assertNotIn(ft.FLASH,old)
+        self.send.assert_not_called()
