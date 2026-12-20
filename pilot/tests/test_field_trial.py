@@ -240,3 +240,46 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(old[ft.MODEL]["control-4"],dict(original_label="problem",invalid_fields=["scale"]))
         self.assertNotIn(ft.FLASH,old)
         self.send.assert_not_called()
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_repeated_503_preserves_cache_and_backup_uses_identical_input(self,sleep):
+        def reply(provider,key,body):
+            self.assertEqual(provider,"gemini")
+            if body["model"]==ft.FLASH:
+                raise ResearchUnavailable("gemini HTTP 503. Service unavailable")
+            cases=json.loads(body["input"].split("DATA\n")[-1])["businesses"]
+            expected=dict(ft.CONTROLS)
+            rows=[]
+            for c in cases:
+                kind=expected[c["lines"]["L1"]]
+                rows.append(score(c["id"],{"positive":"problem","negative":"pass","project":"project"}[kind]))
+            return gem(dict(rows=rows))
+        self.send.side_effect=reply
+        saved=[]
+        result=ft.compare(self.client,OLD,checkpoint=lambda r:saved.append(json.loads(json.dumps(r))))
+        self.assertTrue(saved[0]["models"][ft.MODEL]["passed"])
+        self.assertFalse(ft.passed(saved[0]))
+        self.assertFalse(ft.passed(result))
+        self.assertIsNone(result["disagreements"])
+        self.assertIn(ft.FLASH,result["unavailable"])
+        self.assertEqual(self.send.call_count,3)
+        sleep.assert_called_once_with(5)
+        backup=ft.compare(self.client,OLD,reviewer=ft.BACKUP)
+        self.assertTrue(ft.passed(backup))
+        self.assertEqual(backup["input_hash"],result["input_hash"])
+        self.assertEqual(self.send.call_count,4)
+        self.assertEqual(self.send.call_args.args[2]["model"],ft.BACKUP)
+        self.assertEqual(self.send.call_args.args[2]["input"],self.send.call_args_list[0].args[2]["input"])
+
+    def test_offline_cli_never_calls_a_provider(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        ft.save(self.path/"report.json",dict(OLD,usage=dict(exa_attempts=0)))
+        ft.save(self.path/"usage.json",[])
+        with patch.object(ft,"ROOT",self.path),patch("sys.argv",["trial","--offline"]),\
+             patch.object(ft.Trial,"call",side_effect=AssertionError),redirect_stdout(StringIO()) as out:
+            ft.main()
+        self.assertIn("Controls passed incomplete",out.getvalue())
+        result=json.loads((self.path/"phase2/comparison-refs-offline.json").read_text())
+        self.assertFalse(result["passed"])
+        self.assertEqual(len(result["unavailable"]),2)
