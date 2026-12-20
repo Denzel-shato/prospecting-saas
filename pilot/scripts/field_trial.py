@@ -68,10 +68,25 @@ def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest()
 
 
-def ask(client, model, schema, task, **data):
-    return client.call("gemini",dict(model=model,store=False,
+def ask(client, model, schema, task, *, stage="rating", **data):
+    body = dict(model=model,store=False,
         input=SAFETY+"\n"+task+"\nDATA\n"+json.dumps(data,sort_keys=True,ensure_ascii=False),
-        response_format=dict(type="text",mime_type="application/json",schema=schema)))
+        response_format=dict(type="text",mime_type="application/json",schema=schema))
+    # Review and control calls must never substitute one reviewer for the other.
+    for attempt in range(2):
+        try:
+            return client.call("gemini",body)
+        except ResearchUnavailable as exc:
+            if not str(exc).startswith(("gemini HTTP 503.","gemini HTTP 502.","gemini HTTP 504.",
+                                        "gemini timeout.","gemini connection interrupted.")):
+                raise
+            if not attempt:
+                print(stage,model,str(exc).split(".")[0],"retrying once in 5 seconds",flush=True)
+                time.sleep(5)
+            elif stage=="rating" or model==MODEL:
+                raise
+    print(stage,model,"still unavailable, trying",MODEL,flush=True)
+    return client.call("gemini",dict(body,model=MODEL))
 
 
 def check_rating(row, case, legacy=False):
@@ -138,15 +153,7 @@ def request_ratings(client,model,cases,repair=False):
     task = REFERENCE_TASK
     if repair:
         task += "\nReassess only these IDs. Keep nonsequential IDs. Use only each row's own keys."
-    try:
-        reply = ask(client,model,schema,task,businesses=inputs)
-    except ResearchUnavailable as exc:
-        if not str(exc).startswith(("gemini HTTP 503.","gemini HTTP 502.","gemini HTTP 504.",
-                                    "gemini timeout.","gemini connection interrupted.")):
-            raise
-        print(model,str(exc).split(".")[0],"retrying once in 5 seconds",flush=True)
-        time.sleep(5)
-        reply = ask(client,model,schema,task,businesses=inputs)
+    reply = ask(client,model,schema,task,businesses=inputs)
     groups = grouped(reply,cases)
     for case in cases:
         legal = {f"L{k}":k for k in case["lines"]}
@@ -363,7 +370,7 @@ def plan(client, history,reviewer=FLASH):
         Use the available sector and country. Avoid laundry, linen, software vendors and lead lists.
         Find operator-owned ordering instructions, service notices or actual operating updates.
         Do not search for portals or solutions. Adapt to the last results. Explain the likely
-        workflow and what evidence would disprove your hypothesis.""",history=history)
+        workflow and what evidence would disprove your hypothesis.""",stage="planning",history=history)
     require(result.get("sector") in sectors and result.get("country") in countries,
             "Repeated or invalid market")
     for field in ("query","niche","why"):
@@ -394,7 +401,7 @@ def shortlist(client,market,hits,limit,reviewer=FLASH):
         """Pick up to limit page IDs for distinct operating businesses matching this market.
         Reject vendors, directories, chains too large for the brief, and previous laundry niches.
         Prefer evidence-rich operational pages. An admission is not required at this stage.
-        Return an empty list when no operators fit.""",market=market,limit=limit,sites=numbered(cards))
+        Return an empty list when no operators fit.""",stage="shortlisting",market=market,limit=limit,sites=numbered(cards))
     chosen = {}
     for i in indices(answer,"picks",len(hits),limit):
         url = hits[i-1]["url"]
@@ -470,7 +477,7 @@ def follow(client,sites,buyer=False,reviewer=FLASH):
     limit = 1 if buyer else 2
     response = ask(client,reviewer,obj(choices=array(obj(domain=S,picks=array(I)))),
                    task+" Return at most limit link IDs per domain. Skip irrelevant links.",
-                   limit=limit,sites=batches)
+                   stage="page selection",limit=limit,sites=batches)
     choices = response.get("choices")
     require(isinstance(choices,list),"Missing navigation choices")
     allowed = {s.domain:s for s in sites if s.options()}
@@ -505,7 +512,7 @@ def buyers(client,sites,reviewer=FLASH):
         """Identify at most one current owner or operations decision maker per domain.
         Select one to three consecutive lines of a single explicit staff card. Use literal name and
         role. Exclude customers, testimonials and former staff. Email must be empty unless explicitly
-        attributed to this individual on that card. Never infer or use a shared inbox. Omit unknowns.""",
+        attributed to this individual on that card. Never infer or use a shared inbox. Omit unknowns.""",stage="buyer research",
         cards={d:numbered(lines) for d,lines in cards.items()})
     people = answer.get("people")
     require(isinstance(people,list),"Invalid buyer response")
@@ -587,10 +594,13 @@ def summary(report):
                 interruption=report.get("interruption"))
 
 
+def field_folder(folder,reviewer):
+    return folder if reviewer==FLASH else folder/reviewer
+
+
 def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
-    if reviewer!=FLASH:
-        folder = folder/reviewer
-        folder.mkdir(exist_ok=True)
+    folder = field_folder(folder,reviewer)
+    folder.mkdir(exist_ok=True)
     target = folder/"field-report.json"
     report = json.loads(target.read_text()) if target.exists() else dict(history=[],results=[])
     report["models"] = [MODEL,reviewer]
@@ -601,6 +611,7 @@ def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
         while len(report["history"])<6 and len(report["results"])<LIMIT:
             if exa.count("exa")>=MAX_EXA and not pending.exists():
                 break
+            stage = "market planning"
             market = json.loads(pending.read_text()) if pending.exists() else plan(client,report["history"],reviewer)
             if any(h["sector"]==market["sector"] for h in report["history"]):
                 pending.unlink(missing_ok=True)
@@ -608,13 +619,16 @@ def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
             save(pending,market)
             print("Researching",market["sector"],market["country"],flush=True)
             hits = []
+            stage = "Exa search"
             exa.search(market["query"],hits)
+            stage = "shortlisting"
             selected = shortlist(client,market,hits,min(4,LIMIT-len(report["results"])),reviewer)
             sites = []
             for domain,url in selected:
                 site = Site(domain,fetcher)
                 site.read(url)
                 sites.append(site)
+            stage = "site review"
             rows = investigate(client,sites,reviewer)
             exa.reviewed.update(s.domain for s in sites)
             report["results"].extend(rows)
@@ -624,7 +638,7 @@ def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
             save(target,report)
             pending.unlink(missing_ok=True)
     except ResearchUnavailable as exc:
-        report["interruption"] = str(exc)
+        report["interruption"] = f"{stage} failed. {exc}"
     report.update(summary=summary(report),usage=exa.usage(),phase_model_calls=client.count("gemini"))
     save(target,report)
     return report
@@ -717,14 +731,18 @@ def main():
     if args.compare or args.offline:
         return
     require(passed(result),"Comparison incomplete or controls failed. No fresh searches.")
-    require(not ledger.usage()["unresolved_exa"] and ledger.count("exa")<MAX_EXA,
-            "No available confirmed Exa allowance.")
-    if input("Use remaining Exa credits for up to six searches? Type YES: ")!="YES":
-        return
-    exakey = getpass("Exa key (hidden): ").strip()
-    require(exakey and exakey!=key and exakey.isascii() and exakey.isprintable() and " " not in exakey,
-            "Invalid Exa key.")
-    ledger.keys["exa"] = exakey
+    require(not ledger.usage()["unresolved_exa"],"Unresolved Exa charge. Check usage.")
+    remaining = MAX_EXA-ledger.count("exa")
+    if remaining>0:
+        if input(f"Use remaining Exa credits for up to {remaining} searches? Type YES: ")!="YES":
+            return
+        exakey = getpass("Exa key (hidden): ").strip()
+        require(exakey and exakey!=key and exakey.isascii() and exakey.isprintable() and " " not in exakey,
+                "Invalid Exa key.")
+        ledger.keys["exa"] = exakey
+    else:
+        require((field_folder(folder,reviewer)/"pending.json").is_file(),"No pending search or Exa allowance.")
+        print("Resuming final search from cache only.")
     path = ROOT.parent/"excluded.txt"
     if path.exists():
         ledger.excluded.update(canonical_domain(line.strip()) for line in path.read_text().splitlines()
@@ -732,7 +750,7 @@ def main():
         require(None not in ledger.excluded,"Check the exclusion file.")
     report = run_rounds(client,ledger,ObservedFetcher(timeout=10),folder,prior,reviewer)
     print(json.dumps(report["summary"],indent=2))
-    print("Research only. Report saved", (folder/"field-report.json").resolve())
+    print("Research only. Report saved", (field_folder(folder,reviewer)/"field-report.json").resolve())
 
 
 if __name__=="__main__":
