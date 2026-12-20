@@ -72,25 +72,79 @@ def ask(client, model, schema, task, **data):
         response_format=dict(type="text",mime_type="application/json",schema=schema)))
 
 
+def check_rating(row, case):
+    """Return field diagnostics without copying arbitrary model text into the terminal."""
+    errors = {}
+    if row.get("label") not in ("problem","project","pass","unknown"):
+        errors["label"] = "invalid"
+    for key in ("reason","counter","alternative","question"):
+        if not isinstance(row.get(key),str) or not row[key].strip():
+            errors[key] = "empty"
+    for key in ("failure","consequence","scale"):
+        n = row.get(key)
+        if type(n) is not int or (n!=0 and n not in case["lines"]):
+            errors[key] = dict(received=n if type(n) is int else type(n).__name__,
+                               allowed="0 or a line ID from this case",lines=len(case["lines"]))
+    return errors
+
+
+def grouped(reply, cases):
+    groups = {c["id"]:[] for c in cases}
+    rows = reply.get("rows") if isinstance(reply,dict) else None
+    if isinstance(rows,list):
+        for row in rows:
+            if isinstance(row,dict) and type(row.get("id")) is int and row["id"] in groups:
+                groups[row["id"]].append(row)
+    return groups
+
+
 def rated(client, model, cases):
+    # Preserve the exact original request and therefore its on-disk response cache key.
     reply = ask(client,model,SCORES,RUBRIC,businesses=cases)
-    rows = reply.get("rows")
-    require(isinstance(rows,list) and len(rows)==len(cases),"Incomplete rating batch")
-    by_id = {}
-    for row in rows:
-        require(isinstance(row,dict),"Expected a rating")
-        i = row.get("id")
-        require(type(i) is int and 1<=i<=len(cases) and i not in by_id,"Invalid rating ID")
-        require(row.get("label") in ("problem","project","pass","unknown"),"Invalid label")
-        for key in ("reason","counter","alternative","question"):
-            require(isinstance(row.get(key),str) and row[key].strip(),"Missing commercial assessment")
-        for key in ("failure","consequence","scale"):
-            n = row.get(key)
-            require(type(n) is int and 0<=n<=len(cases[i-1]["lines"]),"Bad evidence reference")
+    groups = grouped(reply,cases)
+    valid, issues = {}, {}
+    for case in cases:
+        i = case["id"]
+        rows = groups[i]
+        errors = check_rating(rows[0],case) if len(rows)==1 else {"row_count":len(rows)}
+        if errors:
+            issues[i] = errors
+            print(model,"case",i,"validation",json.dumps(errors),flush=True)
+        else:
+            valid[i] = rows[0]
+
+    if issues:
+        # Retry only the affected evidence, using original case IDs and no prior verdict.
+        subset = [c for c in cases if c["id"] in issues]
+        repair_task = RUBRIC + """
+Reassess only the supplied cases. Keep each original business id, even if nonsequential.
+The keys inside each business's lines are its ONLY legal references. Never use the
+business ID as a line number. Use integer 0 when no line supports a field. With one
+line the only possible references are 0 and 1. Supply a short nonempty explanation
+for every text field, even for a pass. Return one row per supplied business."""
+        try:
+            repairs = grouped(ask(client,model,SCORES,repair_task,businesses=subset),subset)
+            unavailable = None
+        except ResearchUnavailable as exc:
+            repairs = grouped({},subset)
+            unavailable = str(exc)
+        for case in subset:
+            i = case["id"]
+            rows = repairs[i]
+            errors = check_rating(rows[0],case) if len(rows)==1 else {"row_count":len(rows)}
+            if not errors:
+                valid[i] = dict(rows[0],validation_issues=issues[i],repaired=True)
+            else:
+                valid[i] = dict(id=i,label="unknown",failure=0,consequence=0,scale=0,
+                                hold="invalid_rating",validation_issues=issues[i],
+                                repair_issues=errors,repair_error=unavailable,repaired=False)
+    ordered = []
+    for case in cases:
+        row = valid[case["id"]]
         if row["label"]=="problem" and not (row["failure"] and row["consequence"]):
             row = dict(row,label="unknown",hold="missing evidence reference")
-        by_id[i] = row
-    return [by_id[i] for i in range(1,len(cases)+1)]
+        ordered.append(row)
+    return ordered
 
 
 def cached_passages(report,root):
@@ -147,11 +201,16 @@ def compare(client, report, cached=None):
             return sum(r["label"]==label for (_,_,k),r in zip(items,scores) if k==kind)
         fp = count("negative","problem")+count("project","problem")
         tp = count("positive","problem")
+        holds = [name for name,r in rows.items() if r.get("hold")]
         comparison["models"][model] = dict(
+            repaired=[name for name,r in rows.items() if r.get("repaired")],
+            validation_holds=holds,
             rows=rows,positive_controls_found=tp,false_positives=fp,
             active_project_detected=count("project","project")==1,
             prior_problem_calls=count("prior","problem"),
-            passed=tp==3 and fp==0 and count("project","project")==1)
+            passed=tp==3 and fp==0 and count("project","project")==1
+                   and not any(name.startswith("control-") for name in holds)
+                   and not any(r.get("repair_error") for r in scores))
     comparison["disagreements"] = [name for name,_,_ in items if len({
         m["rows"][name]["label"] for m in comparison["models"].values()})>1]
     return comparison
@@ -353,6 +412,8 @@ def investigate(client,sites):
         labels = {s["label"] for s in scores.values()}
         if not scores:
             status = "unverified"
+        elif any(s.get("hold") for s in scores.values()):
+            status = "verification_hold"
         elif labels=={"problem"}:
             # Do not conflate agreement about different issues.
             overlap = set.intersection(*({s["failure"],s["consequence"]} for s in scores.values()))
@@ -466,6 +527,9 @@ def main():
     result["inputs"] = dict(cases)
     save(output,result)
     for model,data in result["models"].items():
+        for name,row in data["rows"].items():
+            if row.get("repair_error"):
+                print(model,name,"repair unavailable",row["repair_error"])
         print(model,json.dumps({k:v for k,v in data.items() if k!="rows"}))
     print("Disagreements",result["disagreements"])
     print("Comparison saved",output.resolve())
