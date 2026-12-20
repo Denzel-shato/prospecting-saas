@@ -1,0 +1,23 @@
+# Evidence comparison and diversified search
+
+Use the existing pilot worktree on macOS or Linux. Preserve the original report, cached search responses and spending ledger in vm1-data/gemini-exa-20. This experiment does not touch Gmail or generate outreach.
+
+## Compare before spending Exa credits
+
+Run `python -m scripts.field_trial --compare` inside pilot. Supply a Gemini key from a free-tier project at the hidden prompt. This mode never requests an Exa key or makes an Exa call. Running without flags shows a local preview only.
+
+The first comparison requests one independent assessment each from Gemini 3.5 Flash-Lite and Gemini 3.8 Flash. Both see the same numbered evidence, including old report quotations and limited cached text from matching public URLs. They do not receive prior scores, each other's decisions or the control labels. Company names may appear in public text. Rows without evidence remain missing. Model availability and quotas depend on the account. This uses a separate Gemini ledger capped at 60 attempts for this phase. Repeated identical requests reuse successful local responses.
+
+The seven synthetic controls cover three recurring operational failures, three negative examples and one development project. Passing requires identifying all three failures, no false problem calls on the other four, and recognizing the development project. Passing is a smoke test. A correct decision on a synthetic case cannot establish real-world lead quality. Inspect the saved reasoning on actual cases, especially disagreements. A prior problem call is a model prediction, not an independently verified outcome.
+
+## Run fresh research
+
+After reviewing the comparison, run `python -m scripts.field_trial --live`. Fresh discovery requires both models to pass and explicit confirmation at the prompt. Each search uses Exa Lite and counts toward the same original 24-attempt allowance. With 18 previous requests the most this phase can attempt is six additional searches. No automatic price override or retry of uncertain charges is allowed. Keep the same folder on reruns.
+
+Gemini selects sectors and niches, writes queries, picks businesses and chooses follow-up links. The host enforces different sector selections each round and four different target countries before repeating a country. These constraints apply to the search plan. They do not prove each business actually matches its intended market. Up to four new domains enter each round. Prior domains and entries in vm1-data/excluded.txt are suppressed. The target is 20 distinct businesses. An empty or weak result is recorded and the next market receives the outcome.
+
+The verifier retrieves public HTML, applies access checks and assigns evidence numbers. The reviewers receive the same unranked bounded passages. Relevant text on long, blocked, PDF or JavaScript pages can be missed. Each claimed problem needs separate references to the failure and consequence, which can share a line. Both models must agree with overlapping evidence to advance. Conflicts remain visible. Without two scale references the status is scale_unknown. A scope_review still requires human assessment of repeat costs, buyer interest, available alternatives and value. Model-selected owners are checked against visible staff cards. Shared inboxes stay separate. No email address is deliverability verified.
+
+See comparison.json and field-report.json in vm1-data/gemini-exa-20/phase2. The latter is checkpointed after each round. Rerunning after an interruption reuses a pending search and successful cached responses. The reports can contain public contact information. Keep provider files and reports private.
+
+Run `python -m unittest tests.test_field_trial` for offline tests. Fixtures simulate external responses and are not production performance results.
