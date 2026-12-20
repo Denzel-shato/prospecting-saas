@@ -12,6 +12,7 @@ from .context import NON_SELF_KINDS, page_kind
 from .operations import research_hints
 from .problem_first import STALE, TEMPORARY, page, screen
 from .problem_search import search
+from .scan_metrics import ObservedFetcher, report as metrics
 from .semantic_review import ANALYST, VETO, assess_pages, decide
 
 PHRASES = (
@@ -55,17 +56,30 @@ def commercial_review(text, judge):
                 payback_question="Would the net benefit exceed $125 per month over 12 months? Verify with the buyer.")
 
 
-def eligible(row, excluded):
+def exclusion(row, excluded):
     url = row["url"]
     domain = canonical_domain(url)
-    if not is_first_party_candidate(domain) or domain in excluded:
-        return False
+    if not is_first_party_candidate(domain):
+        return "unsupported_domain"
+    if domain in excluded:
+        return "prior_domain"
     parts = urlsplit(url)
-    return (parts.scheme=="https" and parts.username is None and not parts.query and not parts.fragment
-            and (page_kind(url) not in NON_SELF_KINDS or parts.path.rstrip("/") in
-                 {"/customer-service","/pages/customer-service"})
-            and not TEMPORARY.search(parts.path+" "+row["excerpt"])
-            and not VETO.search(row["excerpt"]) and not STALE.search(row["excerpt"]))
+    if parts.scheme != "https":
+        return "non_https"
+    if parts.username is not None or parts.query or parts.fragment:
+        return "url_components"
+    if (page_kind(url) in NON_SELF_KINDS and parts.path.rstrip("/") not in
+            {"/customer-service","/pages/customer-service"}):
+        return "page_context"
+    if TEMPORARY.search(parts.path+" "+row["excerpt"]):
+        return "temporary"
+    if VETO.search(row["excerpt"]) or STALE.search(row["excerpt"]):
+        return "historical_or_veto"
+    return None
+
+
+def eligible(row, excluded):
+    return exclusion(row, excluded) is None
 
 
 def relevance(text):
@@ -118,7 +132,7 @@ def verify(candidate, fetcher, judge):
     domain = candidate["domain"]
     snap = page(fetcher,candidate["url"],domain)
     if snap is None:
-        return dict(candidate,status="unreachable")
+        return dict(candidate,status="unreachable",failure=getattr(fetcher,"failure_code", "unknown"))
     if TEMPORARY.search(urlsplit(snap.url).path):
         return dict(candidate,status="temporary_hold")
     assessment = assess_pages(domain,[snap],judge,limit=5,passage_rank=relevance)
@@ -128,14 +142,25 @@ def verify(candidate, fetcher, judge):
             evidence.append(hint)
     evidence.extend(assessment["findings"])
     valid = [e for e in evidence if not any(rx.search(e["excerpt"]) for rx in (VETO,STALE,TEMPORARY))]
+    candidate = dict(candidate, passage_counts=assessment["decisions"],
+                     eligible_passages=assessment["eligible"], raw_evidence=len(evidence),
+                     valid_evidence=len(valid))
     if not valid:
         return dict(candidate,status="no_live_evidence",passages=assessment["examined"])
     source = max(valid, key=lambda e: relevance(e["excerpt"]))
     text = source["excerpt"]
     review = commercial_review(text, judge)
-    if source["category"] != "model_hypothesis" and decide(text,judge) != "investigate":
+    reasons = []
+    if not review["model_suggests_consequence"]:
+        reasons.append("impact_not_recognised")
+    if review["policy_or_capacity_concern"]:
+        reasons.append("policy_or_capacity")
+    verdict = "investigate" if source["category"] == "model_hypothesis" else decide(text,judge)
+    if verdict != "investigate":
+        reasons.append(verdict)
         review["priority"] = "hold"
         review["reason"] = "rule and model disagree"
+    review["hold_reasons"] = reasons
     return dict(candidate,status="research_only",source=source,commercial=review,
                 passages=assessment["examined"])
 
@@ -167,6 +192,7 @@ def run(judge, fetcher, excluded, budget, visits, previous=None):
                    visited=len(results), outcomes=dict(Counter(r["status"] for r in results)),
                    priorities=dict(Counter(r["commercial"]["priority"] for r in results if "commercial" in r)),
                    incomplete=any("error" in q for q in queries))
+    summary["diagnostics"] = metrics(backlog + rows, candidates, results, exclusion, blocked)
     visited.update(r["domain"] for r in results)
     return dict(summary=summary, queries=queries, results=results, unchecked=candidates[visits:],
                 unscreened=deferred,
@@ -174,7 +200,6 @@ def run(judge, fetcher, excluded, budget, visits, previous=None):
 
 
 def main():
-    from .fetch import PoliteFetcher
     parser = argparse.ArgumentParser(description=__doc__)
     engines = parser.add_mutually_exclusive_group(required=True)
     engines.add_argument("--gguf",type=Path)
@@ -207,7 +232,7 @@ def main():
         else:
             os.environ["SSL_CERT_FILE"] = certifi.where()
     previous = json.loads(args.continue_from.read_text(encoding="utf-8")) if args.continue_from else None
-    report = run(judge,PoliteFetcher(timeout=10),excluded,args.screen,args.visit,previous)
+    report = run(judge,ObservedFetcher(timeout=10),excluded,args.screen,args.visit,previous)
     report["engine"] = "gguf" if args.gguf else "transformers"
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf-8") as out:
