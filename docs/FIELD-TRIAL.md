@@ -24,6 +24,12 @@ When Gemini returns a malformed rating, the comparison lists the case ID, field 
 
 The seven synthetic controls cover three recurring operational failures, three negative examples and one development project. Passing requires identifying all three failures, no false problem calls on the other four, and recognizing the development project. Passing is a smoke test. A correct decision on a synthetic case cannot establish real-world lead quality. Inspect the saved reasoning on actual cases, especially disagreements. A prior problem call is a model prediction, not an independently verified outcome.
 
+## Inspect or finish an interrupted round
+
+Use `python -m scripts.field_trial --audit --backup` to list saved fetch outcomes and disputed ratings without keys or network calls. A read with no usable text means the page supplied no eligible passages. It does not prove absence of operational problems.
+
+Use `python -m scripts.field_trial --resume --backup` to print the audit and finish only the pending round. Omit --backup for the primary reviewer. Comparison and Exa responses must already be cached. Missing Exa data stops before reserving an attempt. Public pages may be fetched again and new Gemini calls may be needed. No fresh markets are started. HTTP 429 pauses the run unless Gemini supplies a numeric retry delay of 90 seconds or less, in which case the first failure gets one delayed retry. The script never switches models on a 429.
+
 ## Run fresh research
 
 After reviewing the comparison, run `python -m scripts.field_trial --live`. Fresh discovery requires both models to pass and explicit confirmation at the prompt. Each search uses Exa Lite and counts toward the same original 24-attempt allowance. With 18 previous requests the most this phase can attempt is six additional searches. No automatic price override or retry of uncertain charges is allowed. Keep the same folder on reruns.
