@@ -74,7 +74,7 @@ def ask(client, model, schema, task, **data):
         response_format=dict(type="text",mime_type="application/json",schema=schema)))
 
 
-def check_rating(row, case):
+def check_rating(row, case, legacy=False):
     """Return field diagnostics without copying arbitrary model text into the terminal."""
     errors = {}
     if row.get("label") not in ("problem","project","pass","unknown"):
@@ -82,7 +82,9 @@ def check_rating(row, case):
     for key in ("reason","counter","alternative","question"):
         if not isinstance(row.get(key),str) or not row[key].strip():
             errors[key] = "empty"
-    for key in ("failure","consequence","scale"):
+    if not legacy and row.get("state") not in STATES:
+        errors["state"] = "invalid"
+    for key in (("failure","consequence","scale") if legacy else REFERENCES):
         n = row.get(key)
         if type(n) is not int or (n!=0 and n not in case["lines"]):
             errors[key] = dict(received=n if type(n) is int else type(n).__name__,
@@ -101,7 +103,8 @@ def grouped(reply, cases):
 
 
 # RUBRIC and SCORES above are retained solely to locate the original cached batch.
-REFERENCES = {"failure":"failure_ref","consequence":"consequence_ref","scale":"scale_ref"}
+STATES = ["ongoing","resolved","hypothetical","planned","unclear","no_failure"]
+REFERENCES = {"state_line":"state_ref","failure":"failure_ref","consequence":"consequence_ref","scale":"scale_ref"}
 REFERENCE_TASK = """Assess each business independently, using only its own statements.
 Return one row per business with its original numeric id. For each *_ref choose an
 exact string key from that business's lines, or NONE. Never put quantities or business
@@ -112,7 +115,12 @@ and units only in reason. If a measure is absent use NONE for scale_ref.
 A problem requires a recurring failure with observed harm plausibly addressable by
 software. Look for evidence the current workaround is inadequate. Conditional instructions
 or a warning about what might happen alone do not show that it ever happened.
-An actual incident remains evidence even when followed by instructions. Exclude resolved
+First determine the latest state of the specific harm. Cite the decisive statement
+in state_ref (NONE if absent). A past baseline before a successful change is resolved.
+Do not assume it persists. If a partial fix still leaves recurring harm, cite the
+remaining harm as ongoing. Instructions alone do not resolve a documented incident.
+Use hypothetical for conditional risks, planned for future work, no_failure for
+routine operations, unclear when timing is ambiguous. Only ongoing harm is a problem. Exclude resolved
 issues, customer benefits, advertised capabilities and deliberate policies. A project is
 an active development initiative without proven recurring harm. Use pass for an irrelevant
 or ordinary process and unknown for insufficient proof. Give a brief reason, strongest
@@ -124,7 +132,7 @@ def request_ratings(client,model,cases,repair=False):
     inputs = [dict(c,lines={f"L{k}":v for k,v in c["lines"].items()}) for c in cases]
     refs = sorted({k for c in inputs for k in c["lines"]})
     ref = dict(type="string",enum=["NONE"]+refs)
-    schema = obj(rows=array(obj(id=I,label=RATING["properties"]["label"],
+    schema = obj(rows=array(obj(id=I,state=dict(type="string",enum=STATES),state_ref=ref,label=RATING["properties"]["label"],
         failure_ref=ref,consequence_ref=ref,scale_ref=ref,
         reason=S,counter=S,alternative=S,question=S)))
     task = REFERENCE_TASK
@@ -133,9 +141,10 @@ def request_ratings(client,model,cases,repair=False):
     try:
         reply = ask(client,model,schema,task,businesses=inputs)
     except ResearchUnavailable as exc:
-        if not str(exc).startswith("gemini HTTP 503."):
+        if not str(exc).startswith(("gemini HTTP 503.","gemini HTTP 502.","gemini HTTP 504.",
+                                    "gemini timeout.","gemini connection interrupted.")):
             raise
-        print(model,"temporary HTTP 503, retrying once in 5 seconds",flush=True)
+        print(model,str(exc).split(".")[0],"retrying once in 5 seconds",flush=True)
         time.sleep(5)
         reply = ask(client,model,schema,task,businesses=inputs)
     groups = grouped(reply,cases)
@@ -144,7 +153,7 @@ def request_ratings(client,model,cases,repair=False):
         legal["NONE"] = 0
         converted = []
         for raw in groups[case["id"]]:
-            row = {k:raw.get(k) for k in ("id","label","reason","counter","alternative","question")}
+            row = {k:raw.get(k) for k in ("id","state","label","reason","counter","alternative","question")}
             for field,wire in REFERENCES.items():
                 value = raw.get(wire)
                 row[field] = legal.get(value) if isinstance(value,str) else None
@@ -188,6 +197,12 @@ def rated(client, model, cases):
     ordered = []
     for case in cases:
         row = valid[case["id"]]
+        if row["label"]=="problem":
+            row["original_label"] = "problem"
+            if row["state"] in ("resolved","hypothetical","no_failure") and row["state_line"]:
+                row = dict(row,label="pass")
+            elif row["state"]!="ongoing" or not row["state_line"]:
+                row = dict(row,label="unknown",hold="current harm unconfirmed")
         if row["label"]=="problem" and not (row["failure"] and row["consequence"]):
             row = dict(row,label="unknown",hold="missing evidence reference")
         ordered.append(row)
@@ -259,7 +274,7 @@ def original_diagnostics(folder,report,cached=None):
             if kind=="prior" or len(rows)!=1:
                 continue
             row = rows[0]
-            errors = check_rating(row,case)
+            errors = check_rating(row,case,legacy=True)
             label = row.get("label") if "label" not in errors else "invalid"
             controls[name] = dict(original_label=label,invalid_fields=list(errors))
         if controls:
@@ -269,15 +284,18 @@ def original_diagnostics(folder,report,cached=None):
 
 def passed(result):
     pair = result["requested_models"]
-    return (len(set(pair))==2 and not result["unavailable"]
+    return (not result.get("prior_pending") and len(set(pair))==2 and not result["unavailable"]
             and set(result["models"])==set(pair)
             and all(result["models"][m]["passed"] for m in pair))
 
 
 def compare(client,report,cached=None,reviewer=FLASH,checkpoint=None):
-    prior,items,cases = comparison_cases(report,cached)
+    prior,all_items,all_cases = comparison_cases(report,cached)
+    _,items,cases = comparison_cases({"results":[]})
+    pending = [(item,dict(case,id=i)) for i,(item,case) in enumerate(
+        ((item,c) for item,c in zip(all_items,all_cases) if item[2]=="prior"),len(cases)+1)]
     require(reviewer in (FLASH,BACKUP),"Unsupported reviewer")
-    comparison = dict(input_hash=digest(cases),missing_evidence=[d for d,x in prior if not x],
+    comparison = dict(input_hash=digest(cases+[case for _,case in pending]),prior_pending=bool(pending),missing_evidence=[d for d,x in prior if not x],
                       requested_models=[MODEL,reviewer],models={},unavailable={},disagreements=None)
     for model in comparison["requested_models"]:
         try:
@@ -299,13 +317,37 @@ def compare(client,report,cached=None,reviewer=FLASH,checkpoint=None):
             rows=rows,positive_controls_found=tp,false_positives=fp,
             active_project_detected=count("project","project")==1,
             prior_problem_calls=count("prior","problem"),
-            passed=tp==3 and fp==0 and count("project","project")==1
+            passed=tp==3 and fp==0 and count("negative","pass")==3 and count("project","project")==1
                    and not any(name.startswith("control-") for name in holds)
                    and not any(r.get("repair_error") for r in scores))
         if checkpoint:
             checkpoint(comparison)
     if comparison["unavailable"]:
         return comparison
+    if pending and all(m["passed"] for m in comparison["models"].values()):
+        for offset in range(0,len(pending),5):
+            batch = pending[offset:offset+5]
+            for model,data in comparison["models"].items():
+                try:
+                    scores = rated(client,model,[case for _,case in batch])
+                except ResearchUnavailable as exc:
+                    comparison["unavailable"][model] = str(exc)
+                    if checkpoint:
+                        checkpoint(comparison)
+                    return comparison
+                for ((name,_,_),_),row in zip(batch,scores):
+                    data["rows"][name] = row
+                    data["prior_problem_calls"] += int(row["label"]=="problem")
+                    if row.get("repaired"):
+                        data["repaired"].append(name)
+                    if row.get("hold"):
+                        data["validation_holds"].append(name)
+                    if row.get("repair_error"):
+                        data["passed"] = False
+                if checkpoint:
+                    checkpoint(comparison)
+        comparison["prior_pending"] = False
+        items = all_items
     comparison["disagreements"] = [name for name,_,_ in items if len({
         m["rows"][name]["label"] for m in comparison["models"].values()})>1]
     return comparison
@@ -410,7 +452,7 @@ class Site:
 
     def citations(self,score):
         return {key:dict(self.refs[n-1],excerpt=self.lines[n-1][:900])
-                for key in ("failure","consequence","scale") if (n:=score[key])}
+                for key in REFERENCES if (n:=score.get(key))}
 
 
 def follow(client,sites,buyer=False,reviewer=FLASH):
@@ -622,7 +664,7 @@ def main():
     suffix = "-backup" if args.backup else ""
     if args.offline:
         suffix += "-offline"
-    output = folder/("comparison-refs"+suffix+".json")
+    output = folder/("comparison-current"+suffix+".json")
     if args.offline:
         class Offline:
             def call(self,provider,body):
@@ -667,6 +709,9 @@ def main():
     print("Disagreements",result["disagreements"] if not result["unavailable"] else "comparison incomplete")
     print("Comparison saved",output.resolve())
     print("Controls passed",passed(result) if not result["unavailable"] else "incomplete")
+    if result["prior_pending"]:
+        print("Prior review incomplete. Fresh searches blocked.")
+        return
     for domain in dict(cases):
         print(domain,*labels(domain))
     if args.compare or args.offline:
