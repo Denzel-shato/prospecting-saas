@@ -1,4 +1,5 @@
 """Free indexed discovery. Archive hits are leads only, never proof of a current problem."""
+import errno
 import html
 import re
 import time
@@ -24,13 +25,25 @@ def search(client=None, sleep=time.sleep):
     require_zero_cost("arquivo_pt", FREE_KEYLESS)
     client = client or ArchiveClient(timeout=30, max_bytes=2_000_000)
     rows, queries = [], []
+    retry_available = True
     for i, query in enumerate(QUERIES):
         if i:
             sleep(2)
         url = "https://arquivo.pt/textsearch?" + urlencode(
             {"q": query, "maxItems": 50, "fields": "originalURL,snippet,tstamp", "snippetMaxLength": 500})
         try:
-            payload = client.request_json("GET", url)
+            try:
+                payload = client.request_json("GET", url)
+            except DiscoveryBlocked as failure:
+                cause = failure.__cause__
+                transient = isinstance(cause, TimeoutError) or (
+                    isinstance(cause, OSError) and cause.errno in
+                    {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNRESET, errno.ETIMEDOUT})
+                if not retry_available or not transient:
+                    raise
+                retry_available = False
+                sleep(10)
+                payload = client.request_json("GET", url)
             hits = payload.get("response_items") if isinstance(payload, dict) else None
             if not isinstance(hits, list):
                 raise DiscoveryBlocked("unexpected search response")

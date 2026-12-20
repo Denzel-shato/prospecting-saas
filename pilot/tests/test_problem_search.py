@@ -38,6 +38,18 @@ class SearchTests(unittest.TestCase):
         client.request_json.return_value = {"error": "unavailable"}
         self.assertIn("error", search(client)[1][0])
 
+    def test_single_retry_only_for_failed_network_query(self):
+        client = Mock()
+        error = DiscoveryBlocked("network failure")
+        error.__cause__ = TimeoutError()
+        client.request_json.side_effect = [{"response_items": []}, error, {"response_items": []}, error]
+        _, queries = search(client, lambda _: None)
+        urls = [call.args[1] for call in client.request_json.call_args_list]
+        self.assertEqual(len(urls), 4)
+        self.assertNotEqual(urls[0], urls[1])
+        self.assertEqual(urls[1], urls[2])
+        self.assertIn("error", queries[-1])
+
     def test_fixed_host(self):
         with self.assertRaises(DiscoveryBlocked):
             ArchiveClient().request_json("GET", "https://other.example/")
