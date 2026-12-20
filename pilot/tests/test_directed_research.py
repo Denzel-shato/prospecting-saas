@@ -154,7 +154,7 @@ class DirectedTests(unittest.TestCase):
                           {"url":ROOT,"source":"capture","blocks":[EVIDENCE],
                            "links":["https://other.example/about"]},{"index":0},{"index":2}])
         session = Session(lambda kind,**kw: next(responses))
-        report = session.research(set(),1,1,2)
+        report = session.legacy_research(set(),1,1,2)
         self.assertEqual(report["summary"]["pages"],1)
         self.assertEqual(report["summary"]["priorities"],{"hold":1})
         self.assertEqual(report["results"][0]["status"],"needs_live_check")
