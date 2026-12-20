@@ -67,6 +67,10 @@ class Session:
         return FetchResult(url,text=body,status=200,fetched_at="assisted_extract")
 
     def research(self, excluded, rounds, limit, pages, fetcher=None):
+        from .ai_research import run as ai_run
+        return ai_run(self,excluded,rounds,limit,pages,fetcher)
+
+    def fixed_research(self, excluded, rounds, limit, pages, fetcher=None):
         from .business_first import run as business_run
         return business_run(self,excluded,rounds,limit,pages,fetcher)
 
@@ -95,8 +99,14 @@ def main():
     parser.add_argument("--limit",type=int,default=4)
     parser.add_argument("--pages",type=int,default=3)
     parser.add_argument("--live-pages",action="store_true",help="Fetch public pages directly with robots checks")
-    parser.add_argument("--legacy",action="store_true",help="Use the previous problem-first experiment")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--codex",action="store_true",
+                       help="Use hosted Codex with ChatGPT login and local HTML verification. Consumes Codex quota.")
+    modes.add_argument("--fixed-markets",action="store_true",help="Replay the fixed market experiment")
+    modes.add_argument("--legacy",action="store_true",help="Use the previous problem-first experiment")
     args = parser.parse_args()
+    if args.codex:
+        args.live_pages = True
     if args.live_pages and args.legacy:
         parser.error("live pages require business-first research")
     if args.out.exists() or not (1<=args.rounds<=12 and 1<=args.limit<=12 and 1<=args.pages<=5):
@@ -107,17 +117,29 @@ def main():
         excluded = {canonical_domain(x.strip()) for x in args.exclude.read_text().splitlines() if x.strip()}
         if None in excluded:
             parser.error("invalid exclusion")
-    session = Session()
+    if args.codex:
+        from .hosted_research import exchange
+        session = Session(exchange)
+    else:
+        session = Session()
     if args.legacy:
         report = session.legacy_research(excluded,args.rounds,args.limit,args.pages)
     else:
+        if args.live_pages and not os.environ.get("SSL_CERT_FILE"):
+            try:
+                import certifi
+            except ImportError:
+                pass
+            else:
+                os.environ["SSL_CERT_FILE"] = certifi.where()
         from .scan_metrics import ObservedFetcher
         fetcher = ObservedFetcher(timeout=8) if args.live_pages else None
-        report = session.research(excluded,args.rounds,args.limit,args.pages,fetcher)
+        method = session.fixed_research if args.fixed_markets else session.research
+        report = method(excluded,args.rounds,args.limit,args.pages,fetcher)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf-8") as out:
         json.dump(report,out,indent=2)
-    print(json.dumps(dict(complete=True,summary=report["summary"])),flush=True)
+    print(json.dumps(dict(complete=not report["summary"].get("incomplete"),summary=report["summary"])),flush=True)
 
 
 if __name__ == "__main__":
