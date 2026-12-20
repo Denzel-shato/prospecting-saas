@@ -1,0 +1,39 @@
+name: One-time aggregate discovery pilot
+on:
+  push:
+    branches: [build/prospecting-system-pilot-run-01]
+    paths: ['.github/workflows/discovery-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Measure discovery yield without exporting company data
+        working-directory: pilot
+        run: |
+          python -m vm1.outreach discover --research 40 --limit 10 > "$RUNNER_TEMP/discovery.log" 2>&1 || true
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path = next(Path('runs').glob('*/outreach/index.json'))
+          report = json.loads(path.read_text())
+          companies = json.loads((path.parent.parent/'companies.json').read_text())
+          source = report['discovery'][0]
+          print("discovery_ok", source['status']=='ok', "raw", int(source['count']))
+          print("researched",len(companies),"reachable",sum(bool(c['homepage']['ok']) for c in companies))
+          print("qualified",sum(c['score']['disposition']=='qualified' for c in companies),
+                "friction",sum(bool(c['score']['problem_fit'].get('matched_problems')) for c in companies),
+                "published",sum(bool(c['contact_intelligence']['public_business_inboxes']) for c in companies))
+          print("reviews",len(report['shortlist']),"held",report['counts'])
+          if source['status']!='ok':
+              print("reason",next((s for s in ['HTTP 403','HTTP 429','HTTP 500','HTTP 502','HTTP 503','HTTP 504','timed out','ID check failed','unresolvable'] if s in source['reason']), 'other'))
+              raise SystemExit(1)
+          PY
