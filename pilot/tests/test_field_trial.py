@@ -16,7 +16,7 @@ OLD = {"results":[dict(domain="pine.example",url=ROOT,ai_verdict="secret",findin
 def score(i,label="problem",failure=1,consequence=1,scale=0):
     def ref(n):
         return "NONE" if type(n) is int and n==0 else f"L{n}"
-    return dict(id=i,label=label,failure_ref=ref(failure),consequence_ref=ref(consequence),scale_ref=ref(scale),
+    return dict(id=i,label=label,state="ongoing" if label=="problem" else "no_failure",state_ref="L1",failure_ref=ref(failure),consequence_ref=ref(consequence),scale_ref=ref(scale),
                 reason="Demonstration",counter="An alternative exists",alternative="Email alerts",
                 question="What is the monthly impact?")
 
@@ -28,6 +28,63 @@ class FieldTests(unittest.TestCase):
         self.path=Path(folder.name)
         self.send=Mock()
         self.client=ft.Trial(self.path,"fake","",self.send)
+
+    def test_current_harm_required(self):
+        cases=[dict(id=i,lines={1:"We used to rekey sales.",2:"Latest update."}) for i in range(1,5)]
+        self.send.return_value=gem(dict(rows=[
+            dict(score(1),state="resolved",state_ref="L2"),
+            dict(score(2),state="ongoing",state_ref="L2"),
+            dict(score(3),state="unclear"),dict(score(4),state_ref="NONE")]))
+        rows=ft.rated(self.client,ft.MODEL,cases)
+        self.assertEqual([r["label"] for r in rows],["pass","problem","unknown","unknown"])
+        self.assertEqual(rows[0]["original_label"],"problem")
+        self.assertEqual(rows[1]["state_line"],2)
+
+    def test_transport_diagnostics_hide_secrets(self):
+        from scripts import gemini_exa as api
+        from urllib.error import URLError
+        import socket
+        for cause,reason in [(TimeoutError("secret"),"timeout"),(socket.gaierror("secret"),"DNS"),
+                             (ConnectionResetError("secret"),"connection interrupted")]:
+            with patch.object(api,"build_opener") as opener:
+                opener.return_value.open.side_effect=URLError(cause)
+                with self.assertRaisesRegex(ResearchUnavailable,reason) as raised:
+                    api.post("gemini","secret",{})
+                self.assertNotIn("secret",str(raised.exception))
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_resume_after_interrupted_prior_batch(self,sleep):
+        report=dict(results=[dict(domain=str(i)) for i in range(15)])
+        cache={str(i):[TEXT] for i in range(15)}
+        calls=[]
+        def reply(provider,key,body):
+            self.assertEqual(provider,"gemini")
+            cases=json.loads(body["input"].split("DATA\n")[-1])["businesses"]
+            calls.append(len(cases))
+            if len(calls) in (5,6):
+                raise ResearchUnavailable("gemini timeout.")
+            rows=[]
+            for c in cases:
+                kind=dict(ft.CONTROLS).get(c["lines"]["L1"])
+                label={"positive":"problem","project":"project"}.get(kind,"pass")
+                rows.append(score(c["id"],label))
+            return gem(dict(rows=rows))
+        self.send.side_effect=reply
+        result=ft.compare(self.client,report,cache)
+        self.assertFalse(ft.passed(result))
+        self.assertTrue(result["prior_pending"])
+        sleep.assert_called_once_with(5)
+        result=ft.compare(ft.Trial(self.path,"fake","",self.send),report,cache)
+        self.assertTrue(ft.passed(result))
+        self.assertEqual(calls,[7,7]+[5]*8)
+        self.assertEqual(len(result["models"][ft.MODEL]["rows"]),22)
+
+    def test_failed_controls_skip_prior(self):
+        self.send.return_value=gem(dict(rows=[score(i,"pass") for i in range(1,8)]))
+        result=ft.compare(self.client,OLD,{"pine.example":[TEXT]})
+        self.assertFalse(ft.passed(result))
+        self.assertTrue(result["prior_pending"])
+        self.assertEqual(self.send.call_count,2)
 
     def test_cache_fallback_filters_by_exact_url(self):
         ft.save(self.path/"exa-1.json",dict(results=[dict(url=ROOT,text=TEXT+"\nCall our team at sales@pine.example"),
@@ -52,12 +109,13 @@ class FieldTests(unittest.TestCase):
             return gem(dict(rows=rows))
         self.send.side_effect=answer
         result=ft.compare(self.client,OLD,{"pine.example":[TEXT]})
-        self.assertEqual(len(inputs),2)
+        self.assertEqual(len(inputs),4)
+        self.assertEqual(inputs[2],inputs[3])
         self.assertEqual(inputs[0],inputs[1])
         self.assertTrue(all(x["passed"] for x in result["models"].values()))
         self.assertEqual(result["disagreements"],[])
         ft.compare(self.client,OLD,{"pine.example":[TEXT]})
-        self.assertEqual(self.send.call_count,2)
+        self.assertEqual(self.send.call_count,4)
 
     def test_all_rejections_fail_controls(self):
         self.send.return_value=gem(dict(rows=[score(i+1,"pass") for i in range(len(ft.CONTROLS))]))
@@ -280,6 +338,6 @@ class FieldTests(unittest.TestCase):
              patch.object(ft.Trial,"call",side_effect=AssertionError),redirect_stdout(StringIO()) as out:
             ft.main()
         self.assertIn("Controls passed incomplete",out.getvalue())
-        result=json.loads((self.path/"phase2/comparison-refs-offline.json").read_text())
+        result=json.loads((self.path/"phase2/comparison-current-offline.json").read_text())
         self.assertFalse(result["passed"])
         self.assertEqual(len(result["unavailable"]),2)
