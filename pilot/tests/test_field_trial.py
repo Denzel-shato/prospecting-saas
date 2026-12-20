@@ -1,0 +1,149 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from scripts import field_trial as ft
+from tests.test_live_research import Fetch, ROOT
+from tests.test_gemini_exa import gem
+from vm1.ai_research import ResearchUnavailable
+
+TEXT = "Our orders are manually entered. If you need help please call."
+OLD = {"results":[dict(domain="pine.example",url=ROOT,ai_verdict="secret",findings=[])]}
+
+
+def score(i,label="problem",failure=1,consequence=1,scale=0):
+    return dict(id=i,label=label,failure=failure,consequence=consequence,scale=scale,
+                reason="Demonstration",counter="An alternative exists",alternative="Email alerts",
+                question="What is the monthly impact?")
+
+
+class FieldTests(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path=Path(folder.name)
+        self.send=Mock()
+        self.client=ft.Trial(self.path,"fake","",self.send)
+
+    def test_cache_fallback_filters_by_exact_url(self):
+        ft.save(self.path/"exa-1.json",dict(results=[dict(url=ROOT,text=TEXT+"\nCall our team at sales@pine.example"),
+              dict(url=ROOT+"unrelated",text="This material should stay out of the report.")]))
+        self.assertEqual(ft.cached_passages(OLD,self.path),{"pine.example":[TEXT]})
+        self.assertEqual(ft.prior_cases(OLD),[("pine.example",[])])
+
+    def test_identical_inputs_no_provider_search_no_label_leak(self):
+        inputs=[]
+        def answer(provider,key,body):
+            self.assertEqual(provider,"gemini")
+            inputs.append(body["input"])
+            self.assertNotIn("secret",body["input"])
+            self.assertNotIn("control-",body["input"])
+            cases=json.loads(body["input"].split("DATA\n")[-1])["businesses"]
+            labels=dict(ft.CONTROLS)
+            rows=[]
+            for case in cases:
+                target=labels.get(case["lines"]["1"])
+                label={"positive":"problem","negative":"pass","project":"project"}.get(target,"unknown")
+                rows.append(score(case["id"],label))
+            return gem(dict(rows=rows))
+        self.send.side_effect=answer
+        result=ft.compare(self.client,OLD,{"pine.example":[TEXT]})
+        self.assertEqual(len(inputs),2)
+        self.assertEqual(inputs[0],inputs[1])
+        self.assertTrue(all(x["passed"] for x in result["models"].values()))
+        self.assertEqual(result["disagreements"],[])
+        ft.compare(self.client,OLD,{"pine.example":[TEXT]})
+        self.assertEqual(self.send.call_count,2)
+
+    def test_all_rejections_fail_controls(self):
+        self.send.return_value=gem(dict(rows=[score(i+1,"pass") for i in range(len(ft.CONTROLS))]))
+        result=ft.compare(self.client,OLD)
+        self.assertFalse(any(x["passed"] for x in result["models"].values()))
+        self.assertEqual(result["missing_evidence"],["pine.example"])
+
+    def test_bad_refs_never_promote(self):
+        for line in (True,-1,2):
+            self.send.return_value=gem(dict(rows=[score(1,failure=line)]))
+            with self.assertRaises(ResearchUnavailable):
+                ft.rated(self.client,ft.FLASH,[dict(id=1,lines={1:TEXT+str(line)})])
+        self.send.return_value=gem(dict(rows=[score(1,consequence=0)]))
+        self.assertEqual(ft.rated(self.client,ft.FLASH,[dict(id=1,lines={1:TEXT})])[0]["label"],"unknown")
+
+    def test_repeated_sector_or_country_stops_before_search(self):
+        history=[dict(sector="manufacturing",country="UK",query="previous")]
+        for sector,country in [("manufacturing","USA"),("agriculture","UK")]:
+            self.send.return_value=gem(dict(sector=sector,country=country,niche="new",query="orders",why="scale"))
+            with self.assertRaises(ResearchUnavailable):
+                ft.plan(self.client,history+[dict(sector="repair",country="Australia",query=sector)])
+        self.assertEqual(self.client.count("exa"),0)
+
+    def test_agreement_requires_grounding_and_no_automatic_outreach(self):
+        for a,b,expected in [(score(1),score(1,"pass"),"review_disagreement"),
+                             (score(1),score(1),"scale_unknown"),
+                             (score(1,scale=1),score(1,scale=1),"scope_review")]:
+            site=ft.Site("pine.example",Fetch({ROOT:"<p>"+TEXT+"</p>"}))
+            site.read(ROOT)
+            client=Mock()
+            client.call.side_effect=[dict(rows=[a]),dict(rows=[b]),dict(people=[])]
+            row=ft.investigate(client,[site])[0]
+            self.assertEqual(row["status"],expected)
+            self.assertEqual(row["outreach"],"hold")
+            self.assertEqual(row["assessments"][ft.FLASH]["citations"]["failure"]["excerpt"],TEXT)
+
+    def test_access_denial_does_not_become_no_pain(self):
+        f=Fetch({ROOT:"robots_policy"})
+        site=ft.Site("pine.example",f)
+        site.read(ROOT)
+        site.read(ROOT+"other")
+        self.assertEqual(ft.investigate(self.client,[site])[0]["status"],"unverified")
+        self.assertEqual(f.calls,[ROOT])
+        self.send.assert_not_called()
+
+    def test_five_batches_and_resume_with_previous_ledger(self):
+        pages={}
+        replies=[]
+        hits=[]
+        for i in range(5):
+            urls=[f"https://shop{i}{j}.example/" for j in range(4)]
+            pages.update({u:"<p>"+TEXT+"</p>" for u in urls})
+            hits.append(dict(results=[dict(url=u,text=TEXT) for u in urls],costDollars={"total":0.004}))
+            replies.extend([gem(dict(sector=ft.SECTORS[i],country=ft.COUNTRIES[i%4],
+                                     query="trade orders",niche=f"craft {i}",why="scale")),
+                            gem(dict(picks=[1,2,3,4]))])
+            replies.extend([gem(dict(rows=[score(j+1,"pass") for j in range(4)]))]*2)
+        self.send.side_effect=replies
+        folder=self.path/"usage"
+        folder.mkdir()
+        exa_client=ft.Trial(folder,"","mock",Mock(side_effect=hits))
+        exa_client.log=[dict(provider="exa",digest=str(i),cost="0.004") for i in range(18)]
+        for _ in range(2):
+            r=ft.run_rounds(self.client,exa_client,Fetch(pages),self.path,OLD)
+            self.assertEqual(r["summary"]["domains"],20)
+            self.assertEqual(len(r["summary"]["countries"]),4)
+            self.assertEqual(r["usage"]["exa_attempts"],23)
+            self.assertEqual(r["usage"]["exa_reserved_usd"],"0.092")
+        self.assertEqual(exa_client.send.call_count,5)
+
+    def test_buyer_model_cannot_invent_direct_email(self):
+        site=ft.Site("pine.example",Fetch({ROOT:"<p>Alex Birch</p><p>Managing Director</p>"}))
+        site.read(ROOT)
+        person=dict(domain=site.domain,name="Alex Birch",role="Managing Director",start=1,end=2,
+                    email="alex@pine.example")
+        client=Mock()
+        client.call.return_value=dict(people=[person])
+        self.assertIsNone(ft.buyers(client,[site])[site.domain][0]["published_email"])
+        person["name"]="No Such Person"
+        self.assertFalse(ft.buyers(client,[site]))
+
+    def test_no_following_unobserved_links_or_reinterpreting_access_blocks(self):
+        site=ft.Site("pine.example",Fetch({ROOT:'<a href="/ordering">Our instructions</a>'
+                                            '<a href="https://other.example/faq">Third party</a>'}))
+        site.read(ROOT)
+        self.assertEqual(site.options(),[ROOT+"ordering"])
+        client=Mock()
+        client.call.return_value=dict(choices=[dict(domain=site.domain,picks=[2])])
+        with self.assertRaises(ResearchUnavailable):
+            ft.follow(client,[site])
+        self.assertEqual(len(site.attempts),1)
