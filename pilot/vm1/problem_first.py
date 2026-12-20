@@ -56,7 +56,8 @@ def screen(rows, excluded=()):
             counts["duplicate_company"] += 1
             if best[group]["rank"] >= rank:
                 continue
-        best[group] = dict(domain=domain, url=url, category=match, rank=rank,
+        best[group] = dict(archive_timestamp=row.get("archive_timestamp"), query=row.get("query"),
+                           domain=domain, url=url, category=match, rank=rank,
                             status="unverified_search_result")
     return sorted(best.values(), key=lambda x: (-x["rank"], x["domain"])), dict(counts)
 
@@ -100,7 +101,9 @@ def investigate(candidate, fetcher):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("csv", type=Path, nargs="?")
+    source.add_argument("--search", action="store_true", help="Search archived pages for operational issues")
     parser.add_argument("--exclude", type=Path)
     parser.add_argument("--verify", type=int, default=0)
     parser.add_argument("--out", type=Path, required=True)
@@ -113,11 +116,19 @@ def main():
         excluded = {canonical_domain(line.strip()) for line in args.exclude.read_text().splitlines() if line.strip()}
         if None in excluded:
             parser.error("invalid exclusion domain")
-    with args.csv.open(encoding="utf-8-sig", newline="") as stream:
-        rows = csv.DictReader(stream)
-        if not {"url", "excerpt"} <= set(rows.fieldnames or []):
-            parser.error("expected url,excerpt columns")
+    if args.out.exists():
+        parser.error("choose a new output filename")
+    queries = []
+    if args.search:
+        from .problem_search import search
+        rows, queries = search()
         candidates, counts = screen(rows, excluded)
+    else:
+        with args.csv.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.DictReader(stream)
+            if not {"url", "excerpt"} <= set(rows.fieldnames or []):
+                parser.error("expected url,excerpt columns")
+            candidates, counts = screen(rows, excluded)
     if args.verify:
         fetcher = PoliteFetcher()
         for i, candidate in enumerate(candidates[:args.verify]):
@@ -125,8 +136,10 @@ def main():
     statuses = dict(Counter(c["status"] for c in candidates))
     args.out.parent.mkdir(exist_ok=True, parents=True)
     with args.out.open("x", encoding="utf-8") as output:
-        json.dump(dict(counts=counts, statuses=statuses, candidates=candidates), output, indent=2)
+        json.dump(dict(queries=queries, counts=counts, statuses=statuses, candidates=candidates), output, indent=2)
     print(counts, statuses)
+    if queries and "error" in queries[-1]:
+        raise SystemExit("Search incomplete: " + queries[-1]["error"])
 
 
 if __name__ == "__main__":

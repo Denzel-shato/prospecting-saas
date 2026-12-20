@@ -46,7 +46,7 @@ Older runs cannot reconstruct hints that were never collected. Keep private evid
 
 ## Start from a problem statement
 
-Use this separate research command to screen a CSV of public search results before spending the website research budget. Search is external and the CSV is manually supplied. Search for phrases such as `"our website is not linked" "inventory" availability` or `"we cannot return all calls" "requests"`. Keep the original HTTPS source and enough context to see historical or resolved statements. Put the CSV in the ignored vm1-data folder. Use columns `url,excerpt,company_id`. The last column is optional. Assign the same ID to known aliases of one company. To exclude all known aliases include the previously contacted domain in the CSV with that ID.
+Use this separate research command to screen a CSV of public search results before spending the website research budget. This manual import complements the automated search below. Search for phrases such as `"our website is not linked" "inventory" availability` or `"we cannot return all calls" "requests"`. Keep the original HTTPS source and enough context to see historical or resolved statements. Put the CSV in the ignored vm1-data folder. Use columns `url,excerpt,company_id`. The last column is optional. Assign the same ID to known aliases of one company. To exclude all known aliases include the previously contacted domain in the CSV with that ID.
 
 ```bash
 python -m vm1.problem_first vm1-data/results.csv --out vm1-data/screen.json
@@ -56,3 +56,15 @@ python -m vm1.problem_first vm1-data/results.csv --exclude vm1-data/contacted.tx
 The first command stays offline. The second checks up to ten ranked source pages. Only a matching first-party statement allows further checks of the homepage and a linked contact page. A blocked page, changed claim or external redirect cannot produce a confirmed research record. One representative page is checked per company. Use a fresh output filename for each run.
 
 The initial patterns cover inventory disconnects and overloaded intake. Consequence words affect ordering only. Results may be outside the service-business profile. Confirm the issue still exists, decision-maker access, prior outreach, suppression, recurring cost and likely scope independently. The output contains no approval or delivery instructions and cannot be submitted as a campaign.
+
+## Automatic problem search
+
+From pilot, run the following command with a new output path.
+
+```bash
+python -m vm1.problem_first --search --verify 10 --out vm1-data/automatic.json
+```
+
+This searches [Arquivo.pt](https://github.com/arquivo/pwa-technologies/wiki/Arquivo.pt-API) for five specific inventory and customer intake phrases. No CSV or API key is required. Each query requests up to 50 archived results. The first failed query stops further searches and exits nonzero after saving any partial results. Check queries for failures before interpreting a zero count. Archive coverage is incomplete and geographically uneven.
+
+Omit --verify to screen archive snippets without visiting business sites. With verification, the command checks the original HTTPS pages, records the source timestamp separately from the current fetch time, and only researches matching pages further. Use --exclude with your prior domains. Automatic results deduplicate domains only. Review aliases, publication dates, geography, opt-outs and commercial fit manually. Even a matching page may describe a past issue. No draft, approval, scheduling or delivery runs here.

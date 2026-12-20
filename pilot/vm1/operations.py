@@ -96,7 +96,7 @@ _RESEARCH_HINTS = {
         r"(?:(?:suppliers?|vendors?)[’']? )?(?:live )?(?:inventory|stock)\b", re.I),
     "intake_overload": re.compile(
         r"\bwe (?:were not able to|are unable to|cannot|couldn't|can't) (?:keep track of|return|respond to)"
-        r" (?:all |every |all of the )?(?:messages?|calls?|requests?|enquir(?:y|ies)|inquir(?:y|ies))\b", re.I),
+        r" (?:all |every |all of the )?(?:messages?|calls?|requests?|orders?|enquir(?:y|ies)|inquir(?:y|ies))\b", re.I),
     "manual_approval": re.compile(
         r"\bwe manually review (?:and (?:approve|confirm) )?(?:(?:your|every|all|each) )?"
         r"(?:appointments?|bookings?|requests?|reservations?|each one)\b", re.I),
