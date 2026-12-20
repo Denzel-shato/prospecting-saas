@@ -93,16 +93,23 @@ def relevance(text):
 def shortlist(rows, judge, excluded, budget, deferred=None):
     # Rotate across query families so the first successful query cannot consume the run.
     buckets = defaultdict(deque)
-    for row in rows:
-        if eligible(row, excluded):
-            buckets[row["query"]].append(row)
-
     def order(row):
         date = str(row.get("archive_timestamp") or "")[:8]
         recency = int(date) if re.fullmatch(r"[0-9]{8}", date) else 0
-        return -relevance(row["excerpt"]), -recency
+        return (-int(bool(screen([row])[0])), -relevance(row["excerpt"]), -recency,
+                row["url"], row["query"], row["excerpt"])
 
-    queue = deque(deque(sorted(group, key=order)) for group in buckets.values())
+    # Choose the best cross-query representative before spending one inference per domain.
+    best = {}
+    for row in rows:
+        if eligible(row, excluded):
+            key = canonical_domain(row["url"])
+            if key not in best or order(row) < order(best[key]):
+                best[key] = row
+    for row in best.values():
+        buckets[row["query"]].append(row)
+
+    queue = deque(deque(sorted(group, key=lambda row: order(row)[:3])) for group in buckets.values())
     seen, selected, counts = set(), [], Counter()
     while queue and len(seen)<budget:
         bucket = queue.popleft()

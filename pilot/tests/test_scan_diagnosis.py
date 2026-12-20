@@ -45,12 +45,9 @@ class DiagnosisTests(unittest.TestCase):
             page.return_value = snap("<p>"+text+"</p>",hit()["url"],False)
             self.assertEqual(verify(candidate,None,judge)["eligible_passages"],expected)
 
-    # Reproductions of known misses. Remove expectedFailure as each defect is fixed.
-    @unittest.expectedFailure
     def test_fixed_price_does_not_imply_resolution(self):
         self.assertIsNone(exclusion(hit(text="We charge a fixed price. "+GAP),set()))
 
-    @unittest.expectedFailure
     def test_cross_query_selection_should_be_order_independent(self):
         rows = [hit(text="Welcome to our business"),hit(text=GAP,query="stock")]
         self.assertEqual(shortlist(rows,lambda *_:False,set(),2),
