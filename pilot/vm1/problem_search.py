@@ -14,6 +14,8 @@ QUERIES = (
     '"we cannot respond to all" requests',
     '"we are unable to return all" calls',
     '"we cannot keep track of" orders',
+    '"our website does not reflect" inventory',
+    '"not linked in real time" "shop sales"',
 )
 
 

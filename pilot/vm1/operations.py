@@ -91,7 +91,10 @@ def extract_operational_friction(company_key: str, snaps: list[PageSnapshot]) ->
 # Hints for human research only. Never feed these into company scoring or drafts.
 _RESEARCH_HINTS = {
     "inventory_disconnect": re.compile(
-        r"\bour (?:website|online (?:store|shop)) (?:is not|isn't|isn’t) "
+        r"\bour (?:website|online store) does not reflect (?:our |the )?(?:in[- ]store |store |live |real[- ]time )?(?:inventory|stock)\b|"
+        r"\bour (?:in[- ]store |store )?inventory is not reflected online\b|"
+        r"\bour products are not linked in real time with our shop sales\b|"
+        r"\bour (?:website(?: inventory)?|online (?:store|shop)) (?:is not|isn't|isn’t) "
         r"(?:linked|connected|synced) (?:with|to) (?:our |the )?"
         r"(?:(?:suppliers?|vendors?)[’']? )?(?:live )?(?:inventory|stock)\b", re.I),
     "intake_overload": re.compile(

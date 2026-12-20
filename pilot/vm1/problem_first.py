@@ -9,17 +9,19 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .canon import canonical_domain, is_first_party_candidate
-from .contacts import extract_public_contacts
+from .buyer_access import access
 from .context import NON_SELF_KINDS, page_kind
 from .evidence import PageSnapshot
 from .fetch import PoliteFetcher
 from .htmlparse import parse_html
 from .operations import _RESEARCH_HINTS, research_hints
-from .outreach import route_for
 
 IMPACT = re.compile(r"\b(?:availability|in[- ]stock|out of stock|backorders?|refunds?|"
                     r"delays?|missed calls?|overloaded|backlog|cannot guarantee)\b", re.I)
 STALE = re.compile(r"\b(?:fixed|resolved|no longer|were not able|previously|used to|formerly)\b", re.I)
+
+
+TEMPORARY = re.compile(r"\b(?:temporary|temporarily|relocation|until further notice|holiday closure|storm damage)\b", re.I)
 
 
 def screen(rows, excluded=()):
@@ -50,14 +52,15 @@ def screen(rows, excluded=()):
         if not match or match == "manual_approval" or STALE.search(excerpt):
             counts["insufficient_or_historical"] += 1
             continue
-        rank = 2 if IMPACT.search(excerpt) else 1
+        temporary = bool(TEMPORARY.search(excerpt) or TEMPORARY.search(parts.path))
+        rank = 0 if temporary else 2 if IMPACT.search(excerpt) else 1
         group = ("company", aliases[domain]) if domain in aliases else ("domain", domain)
         if group in best:
             counts["duplicate_company"] += 1
             if best[group]["rank"] >= rank:
                 continue
         best[group] = dict(archive_timestamp=row.get("archive_timestamp"), query=row.get("query"),
-                           domain=domain, url=url, category=match, rank=rank,
+                           domain=domain, url=url, category=match, rank=rank, temporary_warning=temporary,
                             status="unverified_search_result")
     return sorted(best.values(), key=lambda x: (-x["rank"], x["domain"])), dict(counts)
 
@@ -86,7 +89,8 @@ def investigate(candidate, fetcher):
         home = page(fetcher, root, domain)
         if home:
             pages.append(home)
-    for href, _ in pages[-1].page.links:
+    links = pages[-1].page.links
+    for href, _ in links:
         if (href.startswith("https://") and canonical_domain(href) == domain
                 and urlsplit(href).path.rstrip("/") in ("/contact", "/contact-us")
                 and not urlsplit(href).query and href != source.url):
@@ -94,8 +98,16 @@ def investigate(candidate, fetcher):
             if contact:
                 pages.append(contact)
             break
-    route = route_for({"contact_intelligence": extract_public_contacts(domain, pages)}, domain)
-    return dict(candidate, status="human_review", evidence=hint, published_route=route,
+    for href, _ in links:
+        if (href.startswith("https://") and canonical_domain(href) == domain
+                and urlsplit(href).path.rstrip("/") in ("/team", "/about", "/about-us", "/leadership", "/staff", "/our-team", "/our-staff")
+                and not urlsplit(href).query and href != source.url):
+            team = page(fetcher, href, domain)
+            if team:
+                pages.append(team)
+            break
+    leaders, route = access(pages, domain, None)
+    return dict(candidate, status="human_review", leaders=leaders, evidence=hint, published_route=route,
                 scope_verified=False, budget="unknown")
 
 

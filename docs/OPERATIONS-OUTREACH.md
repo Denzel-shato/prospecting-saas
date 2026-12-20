@@ -65,6 +65,22 @@ From pilot, run the following command with a new output path.
 python -m vm1.problem_first --search --verify 10 --out vm1-data/automatic.json
 ```
 
-This searches [Arquivo.pt](https://github.com/arquivo/pwa-technologies/wiki/Arquivo.pt-API) for five specific inventory and customer intake phrases. No CSV or API key is required. Each query requests up to 50 archived results. One transient network failure per run gets a single retry after ten seconds. HTTP errors are never retried. An unresolved failure stops further searches and exits nonzero after saving any partial results. Check queries for failures before interpreting a zero count. Archive coverage is incomplete and geographically uneven.
+This searches [Arquivo.pt](https://github.com/arquivo/pwa-technologies/wiki/Arquivo.pt-API) for seven specific inventory and customer intake phrases. No CSV or API key is required. Each query requests up to 50 archived results. One transient network failure per run gets a single retry after ten seconds. HTTP errors are never retried. An unresolved failure stops further searches and exits nonzero after saving any partial results. Check queries for failures before interpreting a zero count. Archive coverage is incomplete and geographically uneven.
 
 Omit --verify to screen archive snippets without visiting business sites. With verification, the command checks the original HTTPS pages, records the source timestamp separately from the current fetch time, and only researches matching pages further. Use --exclude with your prior domains. Automatic results deduplicate domains only. Review aliases, publication dates, geography, opt-outs and commercial fit manually. Even a matching page may describe a past issue. No draft, approval, scheduling or delivery runs here.
+
+## Live directory comparison
+
+From pilot, run the following with a fresh private output filename.
+
+```bash
+python -m vm1.market_scan --limit 12 --out vm1-data/markets-01.json
+```
+
+The command samples Open Brewery DB and Wikidata (CC0) across Australia, Canada, the UK and the US. Directory classifications and locations are leads requiring confirmation. Results are grouped by source, market and sector. The sampling order cycles through available combinations. If one provider fails the other can continue. Check sources for missing groups before comparing counts. Use --offset 1 for the next directory page, and --exclude vm1-data/contacted.txt to skip prior domains. Pagination may overlap.
+
+The scan inspects the homepage and up to two operational pages before looking for leadership and contact information. A review requires evidence on the company site. No draft is created. Review the original page for dates, temporary problems, whether a workaround is intentional, commercial impact and credible scope above USD 1,500.
+
+Both problem-first and directory research distinguish leadership, generic contact routes and explicitly published business addresses. The direct flag requires an attributed name and role and a matching company email in the same short block. It does not verify mailbox delivery, current authority or consent. The scanner never constructs addresses. Only the private output contains contact details. Check suppression and earlier campaigns before any outreach.
+
+For a private comparison pass --manual vm1-data/baseline.json. The historical checkpoint can be represented as `{"contacted":100,"replies":1}`. That reports a reply rate only. Add researched and reviews counts only when they use matching selection criteria and include unsuccessful attempts. The review rate difference is automated minus manual, expressed as a fraction. A null value means no comparable denominator. No reply prediction is made.
