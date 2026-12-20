@@ -146,7 +146,8 @@ def assess_recipient(prospect: dict, labels: dict, suppression: SuppressionLedge
 
 
 def message_snapshot(*, campaign_id: str, prospect: dict, email: str,
-                     subject: str, body: str, sender_identity: str) -> dict:
+                     subject: str, body: str, sender_identity: str,
+                     reply_to: str | None = None) -> dict:
     fields = [campaign_id, email, subject, body, sender_identity]
     if any(not isinstance(x, str) or not x.strip() for x in fields):
         raise ValueError("campaign, recipient, subject, body and sender identity are required")
@@ -154,6 +155,7 @@ def message_snapshot(*, campaign_id: str, prospect: dict, email: str,
         raise ValueError("unresolved message placeholders")
     if re.search(r"(?i)unsubscribe|opt[- ]out|stop receiving", body) is None:
         raise ValueError("message must include a clear opt-out instruction")
+    normalized_reply_to = normalize_email(reply_to) if reply_to else None
     return {
         "campaign_id": campaign_id,
         "domain": prospect.get("domain"),
@@ -161,12 +163,14 @@ def message_snapshot(*, campaign_id: str, prospect: dict, email: str,
         "subject": subject,
         "body": body,
         "sender_identity": sender_identity,
+        "reply_to": normalized_reply_to,
     }
 
 
 def approve_individual(*, campaign_id: str, prospect: dict, labels: dict,
                        suppression: SuppressionLedger, subject: str, body: str,
-                       sender_identity: str, approved_by: str, approved_at: str) -> dict:
+                       sender_identity: str, approved_by: str, approved_at: str,
+                       reply_to: str | None = None) -> dict:
     eligibility = assess_recipient(prospect, labels, suppression)
     if not eligibility.eligible or not eligibility.email:
         raise ValueError("recipient not eligible: " + ", ".join(eligibility.blockers))
@@ -174,7 +178,7 @@ def approve_individual(*, campaign_id: str, prospect: dict, labels: dict,
         raise ValueError("approver and approval timestamp are required")
     snapshot = message_snapshot(campaign_id=campaign_id, prospect=prospect,
                                 email=eligibility.email, subject=subject, body=body,
-                                sender_identity=sender_identity)
+                                sender_identity=sender_identity, reply_to=reply_to)
     return {
         "approval_type": "individual",
         "campaign_id": campaign_id,
@@ -205,7 +209,8 @@ def approve_batch(*, campaign_id: str, items: list[dict], suppression: Suppressi
         seen.add(eligibility.email)
         snapshots.append(message_snapshot(
             campaign_id=campaign_id, prospect=item["prospect"], email=eligibility.email,
-            subject=item["subject"], body=item["body"], sender_identity=item["sender_identity"]))
+            subject=item["subject"], body=item["body"], sender_identity=item["sender_identity"],
+            reply_to=item.get("reply_to")))
     batch = {"campaign_id": campaign_id, "messages": snapshots}
     return {
         "approval_type": "batch",
@@ -231,7 +236,7 @@ def approve_campaign(*, mode: str, campaign_id: str, items: list[dict],
             campaign_id=campaign_id, prospect=item["prospect"], labels=item["labels"],
             suppression=suppression, subject=item["subject"], body=item["body"],
             sender_identity=item["sender_identity"], approved_by=approved_by,
-            approved_at=approved_at)
+            approved_at=approved_at, reply_to=item.get("reply_to"))
     if mode == "batch":
         return approve_batch(campaign_id=campaign_id, items=items, suppression=suppression,
                              approved_by=approved_by, approved_at=approved_at)

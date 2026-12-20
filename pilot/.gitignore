@@ -8,3 +8,6 @@ labels.csv
 
 # Weekly review queues and prospect data
 weekly/
+
+.venv/
+client_secret*.json
