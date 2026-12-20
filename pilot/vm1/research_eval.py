@@ -55,9 +55,15 @@ def evaluate(cases, predict):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-dir")
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument("--model-dir")
+    models.add_argument("--gguf")
     args = parser.parse_args()
     print("rules", json.dumps(evaluate(CASES, baseline)), flush=True)
-    if args.model_dir:
-        judge = LocalJudge(args.model_dir)
+    if args.model_dir or args.gguf:
+        if args.gguf:
+            from .compact_judge import CompactJudge
+            judge = CompactJudge(args.gguf)
+        else:
+            judge = LocalJudge(args.model_dir)
         print("semantic", json.dumps(evaluate(CASES, lambda s: decide(s,judge)=="investigate")))
