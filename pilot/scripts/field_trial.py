@@ -77,6 +77,13 @@ def ask(client, model, schema, task, *, stage="rating", **data):
         try:
             return client.call("gemini",body)
         except ResearchUnavailable as exc:
+            if str(exc).startswith("gemini HTTP 429"):
+                delay = getattr(exc,"retry_after",None)
+                if not attempt and delay is not None and 0<=delay<=90:
+                    print(stage,model,"rate limited, retrying once in",max(delay,1),"seconds",flush=True)
+                    time.sleep(max(delay,1))
+                    continue
+                raise ResearchUnavailable(f"{stage} {model} {exc}") from None
             if not str(exc).startswith(("gemini HTTP 503.","gemini HTTP 502.","gemini HTTP 504.",
                                         "gemini timeout.","gemini connection interrupted.")):
                 raise
@@ -598,10 +605,30 @@ def field_folder(folder,reviewer):
     return folder if reviewer==FLASH else folder/reviewer
 
 
-def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
+def audit(folder):
+    target = folder/"field-report.json"
+    require(target.is_file(),"No field report for this reviewer.")
+    report = json.loads(target.read_text())
+    print("Completed markets",len(report["history"]))
+    if (folder/"pending.json").exists():
+        market = json.loads((folder/"pending.json").read_text())
+        print("Pending",market["sector"],market["country"])
+    for row in report["results"]:
+        if row["status"]=="unverified":
+            codes = [a.get("outcome") or "unknown" for a in row["attempts"]]
+            print(row["domain"],"unverified",["read without usable text" if c=="read" else c for c in codes])
+        elif row["status"]=="review_disagreement":
+            for model,r in row["assessments"].items():
+                print(row["domain"],model,r["label"],r.get("state"),"failure/harm",r["failure"],r["consequence"])
+
+
+def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH,pending_only=False):
     folder = field_folder(folder,reviewer)
     folder.mkdir(exist_ok=True)
     target = folder/"field-report.json"
+    if pending_only:
+        require(target.exists() and (folder/"pending.json").is_file(),"No unfinished round to resume.")
+        exa.cache_only_exa = True
     report = json.loads(target.read_text()) if target.exists() else dict(history=[],results=[])
     report["models"] = [MODEL,reviewer]
     report["interruption"] = None
@@ -609,7 +636,7 @@ def run_rounds(client,exa,fetcher,folder,prior,reviewer=FLASH):
     pending = folder/"pending.json"
     try:
         while len(report["history"])<6 and len(report["results"])<LIMIT:
-            if exa.count("exa")>=MAX_EXA and not pending.exists():
+            if (pending_only or exa.count("exa")>=MAX_EXA) and not pending.exists():
                 break
             stage = "market planning"
             market = json.loads(pending.read_text()) if pending.exists() else plan(client,report["history"],reviewer)
@@ -652,6 +679,8 @@ def main():
     mode.add_argument("--offline",action="store_true",help="Show corrected ratings already cached, without API calls.")
     mode.add_argument("--cached",action="store_true",help="Show old control labels offline only.")
     mode.add_argument("--compare",action="store_true",help="Two Gemini reviews only. No Exa calls.")
+    mode.add_argument("--audit",action="store_true",help="Show site failures and disagreements offline.")
+    mode.add_argument("--resume",action="store_true",help="Finish only the cached pending round. Gemini and site reads allowed.")
     mode.add_argument("--live",action="store_true",help="Require a passing comparison before fresh searches.")
     args = parser.parse_args()
     os.umask(0o077)
@@ -670,23 +699,28 @@ def main():
         old = original_diagnostics(ROOT/"phase2",prior,cache)
         print("Original labels only, not validated scores:",json.dumps(old,indent=2))
         return
-    if not (args.compare or args.live or args.offline):
+    if args.audit or args.resume:
+        directory = field_folder(ROOT/"phase2",BACKUP if args.backup else FLASH)
+        audit(directory)
+        if args.audit or not (directory/"pending.json").is_file():
+            return
+    if not (args.compare or args.live or args.offline or args.resume):
         return
     folder = ROOT/"phase2"
     folder.mkdir(exist_ok=True)
     reviewer = BACKUP if args.backup else FLASH
     suffix = "-backup" if args.backup else ""
-    if args.offline:
+    if args.offline or args.resume:
         suffix += "-offline"
     output = folder/("comparison-current"+suffix+".json")
-    if args.offline:
+    if args.offline or args.resume:
         class Offline:
             def call(self,provider,body):
                 target = folder/(provider+"-"+digest(body)+".json")
                 require(target.is_file(),"No matching cached response")
                 return json.loads(target.read_text())
         client = Offline()
-    else:
+    if not args.offline:
         try:
             import certifi
             os.environ["SSL_CERT_FILE"]=certifi.where()
@@ -701,7 +735,7 @@ def main():
         save(output,dict(data,cached_domains=sorted(cache),inputs=dict(cases),passed=passed(data)))
 
     print("Comparing",MODEL,"and",reviewer,flush=True)
-    result = compare(client,prior,cache,reviewer,checkpoint)
+    result = compare(Offline() if args.resume else client,prior,cache,reviewer,checkpoint)
     checkpoint(result)
     for model,reason in result["unavailable"].items():
         print(model,"unavailable",reason)
@@ -733,7 +767,7 @@ def main():
     require(passed(result),"Comparison incomplete or controls failed. No fresh searches.")
     require(not ledger.usage()["unresolved_exa"],"Unresolved Exa charge. Check usage.")
     remaining = MAX_EXA-ledger.count("exa")
-    if remaining>0:
+    if remaining>0 and not args.resume:
         if input(f"Use remaining Exa credits for up to {remaining} searches? Type YES: ")!="YES":
             return
         exakey = getpass("Exa key (hidden): ").strip()
@@ -742,13 +776,13 @@ def main():
         ledger.keys["exa"] = exakey
     else:
         require((field_folder(folder,reviewer)/"pending.json").is_file(),"No pending search or Exa allowance.")
-        print("Resuming final search from cache only.")
+        print("Resuming pending round. New Exa requests disabled.")
     path = ROOT.parent/"excluded.txt"
     if path.exists():
         ledger.excluded.update(canonical_domain(line.strip()) for line in path.read_text().splitlines()
                                if line.strip())
         require(None not in ledger.excluded,"Check the exclusion file.")
-    report = run_rounds(client,ledger,ObservedFetcher(timeout=10),folder,prior,reviewer)
+    report = run_rounds(client,ledger,ObservedFetcher(timeout=10),folder,prior,reviewer,pending_only=args.resume)
     print(json.dumps(report["summary"],indent=2))
     print("Research only. Report saved", (field_folder(folder,reviewer)/"field-report.json").resolve())
 
