@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from scripts.gemini_exa import (Trial, ROOT, MAX_EXA, MODEL, S, I, array, obj, save)
@@ -98,10 +99,61 @@ def grouped(reply, cases):
     return groups
 
 
-def rated(client, model, cases):
-    # Preserve the exact original request and therefore its on-disk response cache key.
-    reply = ask(client,model,SCORES,RUBRIC,businesses=cases)
+# RUBRIC and SCORES above are retained solely to locate the original cached batch.
+REFERENCES = {"failure":"failure_ref","consequence":"consequence_ref","scale":"scale_ref"}
+REFERENCE_TASK = """Assess each business independently, using only its own statements.
+Return one row per business with its original numeric id. For each *_ref choose an
+exact string key from that business's lines, or NONE. Never put quantities or business
+IDs in references. failure_ref identifies a recurring workflow failure. consequence_ref
+identifies its actual harm. The same passage may support both. scale_ref identifies
+the passage with a measurable impact or volume relevant to the failure. Put quantities
+and units only in reason. If a measure is absent use NONE for scale_ref.
+A problem requires a recurring failure with observed harm plausibly addressable by
+software. Look for evidence the current workaround is inadequate. Conditional instructions
+or a warning about what might happen alone do not show that it ever happened.
+An actual incident remains evidence even when followed by instructions. Exclude resolved
+issues, customer benefits, advertised capabilities and deliberate policies. A project is
+an active development initiative without proven recurring harm. Use pass for an irrelevant
+or ordinary process and unknown for insufficient proof. Give a brief reason, strongest
+counterargument, cheaper alternative and question. Do not invent budget or savings."""
+
+
+def request_ratings(client,model,cases,repair=False):
+    # Keep the wire format unambiguous even when the metric is also a valid line number.
+    inputs = [dict(c,lines={f"L{k}":v for k,v in c["lines"].items()}) for c in cases]
+    refs = sorted({k for c in inputs for k in c["lines"]})
+    ref = dict(type="string",enum=["NONE"]+refs)
+    schema = obj(rows=array(obj(id=I,label=RATING["properties"]["label"],
+        failure_ref=ref,consequence_ref=ref,scale_ref=ref,
+        reason=S,counter=S,alternative=S,question=S)))
+    task = REFERENCE_TASK
+    if repair:
+        task += "\nReassess only these IDs. Keep nonsequential IDs. Use only each row's own keys."
+    try:
+        reply = ask(client,model,schema,task,businesses=inputs)
+    except ResearchUnavailable as exc:
+        if not str(exc).startswith("gemini HTTP 503."):
+            raise
+        print(model,"temporary HTTP 503, retrying once in 5 seconds",flush=True)
+        time.sleep(5)
+        reply = ask(client,model,schema,task,businesses=inputs)
     groups = grouped(reply,cases)
+    for case in cases:
+        legal = {f"L{k}":k for k in case["lines"]}
+        legal["NONE"] = 0
+        converted = []
+        for raw in groups[case["id"]]:
+            row = {k:raw.get(k) for k in ("id","label","reason","counter","alternative","question")}
+            for field,wire in REFERENCES.items():
+                value = raw.get(wire)
+                row[field] = legal.get(value) if isinstance(value,str) else None
+            converted.append(row)
+        groups[case["id"]] = converted
+    return groups
+
+
+def rated(client, model, cases):
+    groups = request_ratings(client,model,cases)
     valid, issues = {}, {}
     for case in cases:
         i = case["id"]
@@ -116,14 +168,8 @@ def rated(client, model, cases):
     if issues:
         # Retry only the affected evidence, using original case IDs and no prior verdict.
         subset = [c for c in cases if c["id"] in issues]
-        repair_task = RUBRIC + """
-Reassess only the supplied cases. Keep each original business id, even if nonsequential.
-The keys inside each business's lines are its ONLY legal references. Never use the
-business ID as a line number. Use integer 0 when no line supports a field. With one
-line the only possible references are 0 and 1. Supply a short nonempty explanation
-for every text field, even for a pass. Return one row per supplied business."""
         try:
-            repairs = grouped(ask(client,model,SCORES,repair_task,businesses=subset),subset)
+            repairs = request_ratings(client,model,subset,repair=True)
             unavailable = None
         except ResearchUnavailable as exc:
             repairs = grouped({},subset)
@@ -186,13 +232,42 @@ def prior_cases(report,cached=None):
     return cases
 
 
-def compare(client, report, cached=None):
+def comparison_cases(report,cached=None):
     prior = prior_cases(report,cached)
     items = [(name,lines,"prior") for name,lines in prior if lines]
     items += [(f"control-{i}",[line],kind) for i,(line,kind) in enumerate(CONTROLS)]
     items.sort(key=lambda item:digest(item[1]))
     # Blind the models to identities, historical verdicts, control labels and each other.
     cases = [dict(id=i,lines=dict(enumerate(lines,1))) for i,(_,lines,_) in enumerate(items,1)]
+    return prior,items,cases
+
+
+def original_diagnostics(folder,report,cached=None):
+    """Read original decisions without interpreting an invalid quantity as a citation."""
+    _,items,cases = comparison_cases(report,cached)
+    class CacheOnly:
+        def call(self,provider,body):
+            file = folder/(provider+"-"+digest(body)+".json")
+            return json.loads(file.read_text()) if file.exists() else {}
+    results = {}
+    for model in MODELS:
+        groups = grouped(ask(CacheOnly(),model,SCORES,RUBRIC,businesses=cases),cases)
+        controls = {}
+        for case,(name,_,kind) in zip(cases,items):
+            rows = groups[case["id"]]
+            if kind=="prior" or len(rows)!=1:
+                continue
+            row = rows[0]
+            errors = check_rating(row,case)
+            label = row.get("label") if "label" not in errors else "invalid"
+            controls[name] = dict(original_label=label,invalid_fields=list(errors))
+        if controls:
+            results[model] = controls
+    return results
+
+
+def compare(client,report,cached=None):
+    prior,items,cases = comparison_cases(report,cached)
     comparison = dict(input_hash=digest(cases),missing_evidence=[d for d,x in prior if not x],models={})
     for model in MODELS:
         scores = rated(client,model,cases)
@@ -493,6 +568,7 @@ def main():
     import fcntl
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cached",action="store_true",help="Show old control labels offline only.")
     mode.add_argument("--compare",action="store_true",help="Two Gemini reviews only. No Exa calls.")
     mode.add_argument("--live",action="store_true",help="Require a passing comparison before fresh searches.")
     args = parser.parse_args()
@@ -508,11 +584,15 @@ def main():
     require(ledger.count("exa")>=prior["usage"]["exa_attempts"],"Original Exa ledger is incomplete.")
     print("Prior domains",len(cases),"with report or cache evidence",sum(bool(lines) for _,lines in cases))
     print("Remaining Exa requests",max(0,MAX_EXA-ledger.count("exa")))
+    if args.cached:
+        old = original_diagnostics(ROOT/"phase2",prior,cache)
+        print("Original labels only, not validated scores:",json.dumps(old,indent=2))
+        return
     if not (args.compare or args.live):
         return
     folder = ROOT/"phase2"
     folder.mkdir(exist_ok=True)
-    output = folder/"comparison.json"
+    output = folder/"comparison-refs.json"
     try:
         import certifi
         os.environ["SSL_CERT_FILE"]=certifi.where()
@@ -531,6 +611,9 @@ def main():
             if row.get("repair_error"):
                 print(model,name,"repair unavailable",row["repair_error"])
         print(model,json.dumps({k:v for k,v in data.items() if k!="rows"}))
+    for i,(text,expected) in enumerate(CONTROLS):
+        name = f"control-{i}"
+        print(name,expected,*(m["rows"][name]["label"] for m in result["models"].values()))
     print("Disagreements",result["disagreements"])
     print("Comparison saved",output.resolve())
     print("Controls passed", all(x["passed"] for x in result["models"].values()))
