@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import stat
+import ssl
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -59,6 +60,7 @@ def main() -> int:
     parser.add_argument("--env", default=str(Path(__file__).resolve().parents[1] / ".env"))
     args = parser.parse_args()
     client_id, auth_uri = read_installed_client(Path(args.client_json))
+    client_secret = json.loads(Path(args.client_json).read_text(encoding="utf-8")).get("installed", {}).get("client_secret", "")
     state = secrets.token_urlsafe(24)
     code_verifier = secrets.token_urlsafe(64)
     code_challenge = base64.urlsafe_b64encode(
@@ -109,15 +111,20 @@ def main() -> int:
         raise SystemExit("OAuth was not completed: " + str(result["error"] or "no authorization code"))
     payload = urlencode({
         "code": result["code"], "client_id": client_id,
+        **({"client_secret": client_secret} if client_secret else {}),
         "code_verifier": code_verifier, "redirect_uri": REDIRECT_URI,
         "grant_type": "authorization_code",
     }).encode()
     request = Request(TOKEN_URL, data=payload,
                       headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(request, timeout=30, context=ssl.create_default_context()) as response:
             tokens = json.loads(response.read().decode())
-    except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+    except HTTPError as exc:
+        raise SystemExit(f"Google token exchange failed (HTTP {exc.code}); no credentials were written.") from exc
+    except (URLError, TimeoutError, ValueError) as exc:
+        if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+            raise SystemExit("TLS certificate verification failed. Install certifi in a virtual environment and set SSL_CERT_FILE; do not disable verification.") from exc
         raise SystemExit("Google token exchange failed; no credentials were written.") from exc
     refresh = tokens.get("refresh_token")
     if not refresh:
@@ -125,6 +132,7 @@ def main() -> int:
     env_path = Path(args.env).resolve()
     write_env(env_path, {
         "GMAIL_CLIENT_ID": client_id,
+        "GMAIL_CLIENT_SECRET": client_secret,
         "GMAIL_REFRESH_TOKEN": refresh,
         "GMAIL_SENDER_EMAIL": EXPECTED_ACCOUNT,
         "GMAIL_REPLY_TO": "hello@denzelshato.com",
