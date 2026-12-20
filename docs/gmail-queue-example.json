@@ -1,0 +1,33 @@
+{
+  "mode": "individual",
+  "campaign_id": "fictional-example",
+  "due_at": "2027-01-11T10:00:00+02:00",
+  "items": [
+    {
+      "prospect": {
+        "domain": "acme.example",
+        "contact_intelligence": {
+          "public_business_inboxes": [
+            {
+              "email": "hello@acme.example",
+              "status": "published_unverified",
+              "source_url": "https://acme.example/contact"
+            }
+          ]
+        }
+      },
+      "labels": {
+        "email_verified": "y",
+        "verified_email": "hello@acme.example",
+        "email_verification_source": "Human checked",
+        "contact_route_confirmed": "y",
+        "jurisdiction_cleared": "y",
+        "recipient_type_cleared": "y"
+      },
+      "subject": "A question about your operations",
+      "body": "Hello. If you prefer no further email, reply unsubscribe.",
+      "sender_identity": "Denzel Shato <denzelshato.business@gmail.com>",
+      "reply_to": "hello@denzelshato.com"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import os
 import secrets
 import stat
 import ssl
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -17,6 +18,9 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from vm1.google_tls import google_context
 
 SCOPE = "https://www.googleapis.com/auth/gmail.send"
 REDIRECT_URI = "http://127.0.0.1:8765/"
@@ -58,9 +62,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-json", required=True, help="OAuth Desktop app JSON downloaded from Google Cloud")
     parser.add_argument("--env", default=str(Path(__file__).resolve().parents[1] / ".env"))
+    parser.add_argument("--sync-secret", action="store_true",
+                        help="Update only the matching Desktop client secret without signing in")
     args = parser.parse_args()
     client_id, auth_uri = read_installed_client(Path(args.client_json))
     client_secret = json.loads(Path(args.client_json).read_text(encoding="utf-8")).get("installed", {}).get("client_secret", "")
+    if args.sync_secret:
+        path = Path(args.env).resolve()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if (not client_secret or any(c in client_secret for c in "\r\n")
+                or [x for x in lines if x.startswith("GMAIL_CLIENT_ID=")] != ["GMAIL_CLIENT_ID=" + client_id]):
+            raise SystemExit("Matching installed OAuth client and secret required.")
+        import tempfile
+        lines = [x for x in lines if not x.startswith("GMAIL_CLIENT_SECRET=")]
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
+            tmp.write("\n".join(lines + ["GMAIL_CLIENT_SECRET=" + client_secret]) + "\n")
+        os.replace(tmp.name, path)
+        print("Desktop secret updated. No authorization or email sent.")
+        return 0
     state = secrets.token_urlsafe(24)
     code_verifier = secrets.token_urlsafe(64)
     code_challenge = base64.urlsafe_b64encode(
@@ -118,7 +137,7 @@ def main() -> int:
     request = Request(TOKEN_URL, data=payload,
                       headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urlopen(request, timeout=30, context=ssl.create_default_context()) as response:
+        with urlopen(request, timeout=30, context=google_context()) as response:
             tokens = json.loads(response.read().decode())
     except HTTPError as exc:
         raise SystemExit(f"Google token exchange failed (HTTP {exc.code}); no credentials were written.") from exc

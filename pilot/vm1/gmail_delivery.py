@@ -9,9 +9,8 @@ from __future__ import annotations
 import base64
 import json
 import os
-import re
 import sqlite3
-import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -21,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .google_tls import google_context
 from .approval import LedgerIntegrityError, SuppressionLedger, normalize_email, verify_approval
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -78,7 +78,7 @@ class DeliveryLedger:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS deliveries (
                     approval_key TEXT PRIMARY KEY,
@@ -97,33 +97,46 @@ class DeliveryLedger:
         db.execute("PRAGMA journal_mode=WAL")
         return db
 
-    def claim(self, key: str, campaign_id: str, recipient: str, now: datetime) -> None:
-        with self._connect() as db:
-            try:
-                db.execute(
-                    "INSERT INTO deliveries(approval_key,campaign_id,recipient,status,attempted_at) "
-                    "VALUES(?,?,?,?,?)",
-                    (key, campaign_id, recipient, "dispatching", now.isoformat()),
-                )
-            except sqlite3.IntegrityError as exc:
-                row = db.execute("SELECT status FROM deliveries WHERE approval_key=?", (key,)).fetchone()
-                raise DeliveryReplayError(
-                    f"approval already has a delivery record ({row[0] if row else 'unknown'}); "
-                    "automatic replay is blocked"
-                ) from exc
+    @staticmethod
+    def _used(db, now):
+        cutoff = (now - timedelta(hours=24)).isoformat()
+        return db.execute("""
+            SELECT COUNT(*) FROM deliveries
+            WHERE status IN ('sent','dispatching','outcome_unknown')
+            AND julianday(COALESCE(completed_at, attempted_at)) >= julianday(?)
+        """, (cutoff,)).fetchone()[0]
+
+    def claim(self, key, campaign_id, recipient, now, daily_limit=100):
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("""SELECT 1 FROM deliveries WHERE approval_key=?
+                              OR (campaign_id=? AND recipient=?)""",
+                          (key, campaign_id, recipient)).fetchone():
+                raise DeliveryReplayError("recipient already attempted in this campaign")
+            if self._used(db, now) >= daily_limit:
+                raise GmailDeliveryError("daily sending safety limit reached")
+            db.execute(
+                "INSERT INTO deliveries(approval_key,campaign_id,recipient,status,attempted_at) "
+                "VALUES(?,?,?,?,?)",
+                (key, campaign_id, recipient, "dispatching", now.isoformat()),
+            )
 
     def finish(self, key: str, status: str, *, now: datetime,
                message_id: str | None = None, detail: str | None = None) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute(
                 "UPDATE deliveries SET status=?,completed_at=?,gmail_message_id=?,detail=? "
                 "WHERE approval_key=?",
                 (status, now.isoformat(), message_id, (detail or "")[:500], key),
             )
 
+    def capacity_used(self, now):
+        with closing(self._connect()) as db:
+            return self._used(db, now)
+
     def sent_in_last_24h(self, now: datetime) -> int:
         cutoff = (now - timedelta(hours=24)).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             return db.execute(
                 "SELECT COUNT(*) FROM deliveries WHERE status='sent' AND completed_at>=?",
                 (cutoff,),
@@ -139,7 +152,7 @@ def _refresh_access_token(config: GmailConfig) -> str:
     }).encode()
     req = Request(TOKEN_URL, data=payload, headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urlopen(req, timeout=20) as response:
+        with urlopen(req, context=google_context(), timeout=20) as response:
             data = json.loads(response.read().decode())
     except HTTPError as exc:
         # Never include response bodies: they can contain sensitive OAuth diagnostics.
@@ -178,7 +191,7 @@ def _send_one(config: GmailConfig, token: str, message: dict) -> str:
         method="POST",
     )
     try:
-        with urlopen(req, timeout=30) as response:
+        with urlopen(req, context=google_context(), timeout=30) as response:
             result = json.loads(response.read().decode())
     except HTTPError as exc:
         # A timeout or server-side failure can be ambiguous; caller records and blocks replay.
@@ -201,20 +214,15 @@ def _approved_messages(record: dict) -> tuple[str, list[dict]]:
     raise GmailDeliveryError("unsupported approval type")
 
 
-def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLedger,
-                  ledger: DeliveryLedger | None = None, *, now: datetime | None = None,
-                  sender=None, token_provider=None) -> dict:
-    """Dispatch only an intact approved snapshot; recheck suppression immediately before each send."""
-    now = now or datetime.now(timezone.utc)
-    ledger = ledger or DeliveryLedger(config.database_path)
-    approval_key, messages = _approved_messages(record)
+def validate_messages(messages, campaign_id, config):
     if not messages or len(messages) > config.per_run_limit:
         raise GmailDeliveryError("approval batch is empty or exceeds the configured per-run limit")
-    if ledger.sent_in_last_24h(now) + len(messages) > config.daily_limit:
-        raise GmailDeliveryError("daily sending safety limit would be exceeded")
     # Preflight the complete batch before dispatching its first message.
     recipients = []
     for message in messages:
+        if message.get("campaign_id") != campaign_id:
+            raise GmailDeliveryError("campaign mismatch")
+        _header_value(message["subject"], "Subject")
         recipient = normalize_email(message.get("recipient", ""))
         if normalize_email(message.get("reply_to", "")) != config.reply_to:
             raise GmailDeliveryError("approved Reply-To does not match configured Reply-To")
@@ -224,6 +232,19 @@ def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLed
         recipients.append(recipient)
     if len(set(recipients)) != len(recipients):
         raise GmailDeliveryError("duplicate recipients in approved batch")
+    return recipients
+
+
+def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLedger,
+                  ledger: DeliveryLedger | None = None, *, now: datetime | None = None,
+                  sender=None, token_provider=None) -> dict:
+    """Dispatch only an intact approved snapshot; recheck suppression immediately before each send."""
+    now = now or datetime.now(timezone.utc)
+    ledger = ledger or DeliveryLedger(config.database_path)
+    approval_key, messages = _approved_messages(record)
+    recipients = validate_messages(messages, record["campaign_id"], config)
+    if ledger.capacity_used(now) + len(messages) > config.daily_limit:
+        raise GmailDeliveryError("daily sending safety limit would be exceeded")
     # Obtain one access token for the run; no token or secret is written to the ledger.
     token = None
     sent, failures = [], []
@@ -235,19 +256,21 @@ def send_approved(record: dict, config: GmailConfig, suppression: SuppressionLed
             raise GmailDeliveryError("suppression ledger integrity failure; dispatch stopped") from exc
         key = (approval_key if len(messages) == 1
                else f"{approval_key}:{index}:{_message_digest(message)}")
-        ledger.claim(key, record["campaign_id"], recipient, now)
+        if token is None:
+            token = (token_provider or _refresh_access_token)(config)
+            if suppression.contains(recipient):
+                raise GmailDeliveryError("recipient suppressed during authentication")
+        ledger.claim(key, record["campaign_id"], recipient, now, config.daily_limit)
         try:
-            if token is None:
-                token = (token_provider or _refresh_access_token)(config)
             message_id = (sender or _send_one)(config, token, message)
             ledger.finish(key, "sent", now=datetime.now(timezone.utc), message_id=message_id)
             sent.append({"recipient": recipient, "message_id": message_id})
         except Exception as exc:
             # A failure after claiming is not blindly retried; API acceptance may be ambiguous.
             ledger.finish(key, "outcome_unknown", now=datetime.now(timezone.utc),
-                          detail=type(exc).__name__ + ": " + str(exc))
+                          detail=type(exc).__name__)
             failures.append({"recipient": recipient, "status": "outcome_unknown",
-                             "error": str(exc)})
+                             "error": type(exc).__name__})
             break
     return {
         "campaign_id": record["campaign_id"],

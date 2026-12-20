@@ -3,7 +3,7 @@
 **Sender account:** `denzelshato.business@gmail.com`  
 **Reply-To:** `hello@denzelshato.com`  
 **Initial limits:** 10 messages per rolling 24 hours; 5 per explicit send run.  
-**Status:** code implemented; OAuth setup and live delivery have not been completed.
+**Status:** The owner confirmed OAuth, a separate Gmail test message and inbound Cloudflare forwarding. Queue tests use fake transports.
 
 ## Google Cloud setup
 
@@ -24,7 +24,7 @@ Official guide: https://support.google.com/cloud/answer/15549945
    ```
 
 7. The helper opens a browser and requests only `https://www.googleapis.com/auth/gmail.send`. Sign in as `denzelshato.business@gmail.com` and consent.
-8. The helper uses PKCE for the public Desktop client and writes the client ID and refresh token to `pilot/.env` with owner-only file permissions. It does not store a client secret. Never share or commit that file.
+8. The helper uses PKCE for the public Desktop client and writes the client ID, available Desktop client secret and refresh token to `pilot/.env` with owner-only file permissions. Never share or commit that file.
 
 If Personal mode is not offered, stop and ask before choosing External/Testing. Google documents that External apps in Testing have seven-day refresh-token expiry for Gmail scopes. Do not build a fragile sender around that mode.
 
@@ -40,13 +40,36 @@ If Personal mode is not offered, stop and ask before choosing External/Testing. 
 - Stops on uncertain API outcomes; it never blindly retries a message that might already have been accepted.
 - Starts at 10 sends per rolling 24 hours and 5 per run. These are conservative application limits, not Google guarantees.
 
-## Reply routing dependency
+## Existing Mac setup
 
-The From address will be `denzelshato.business@gmail.com`; the Reply-To will be `hello@denzelshato.com`. Until Namecheap Private Email expires, replies should still reach the current mailbox. Before expiry, configure and test free inbound forwarding for `hello@denzelshato.com` (e.g. Cloudflare Email Routing) to the Gmail account. This requires confirming that Cloudflare is authoritative for the domain's DNS and adding its required DNS records. Do not change MX records until forwarding is fully configured and tested.
+From pilot, activate the existing virtual environment with `source .venv/bin/activate`. The helper and sender now load certifi automatically when installed, respecting explicit SSL certificate overrides. For an older .env missing the secret, use the matching Desktop JSON once. This preserves the refresh token and skips browser authorization.
 
-## Sending boundary
+```bash
+python scripts/gmail_oauth_setup.py --sync-secret --client-json /path/to/your/desktop-client.json
+```
 
-OAuth setup does not send any email. There is no scheduler, bulk auto-send, or automatic approval. A human must explicitly approve the exact message or batch and invoke the send operation. Gmail sending limits and anti-abuse policies apply; the technical account quota is not a safe cold-outreach target. Increase limits only after observing delivery health, bounces, complaints and applicable legal requirements.
+## Scheduled queue
+
+Run from pilot. The CLI reads GMAIL_ settings from .env. Shell settings take precedence. Keep drafts, the database and its suppression.jsonl sibling together under the ignored vm1-data directory. Use one database across runs. If you have existing opt-outs, bring the existing hash-chained suppression ledger here before reviewing any messages. Use init only for a genuinely new ledger. Never reset one to clear a failure.
+
+```bash
+python -m vm1.delivery_queue init
+python -m vm1.delivery_queue review ../docs/gmail-queue-example.json
+```
+
+The example is fictional. For real drafts use a private copy, replace every field with verified information and set each clearance label based on actual human review. Use one item for individual mode or an array of items for batch mode. Keep a stable campaign_id. Specify due_at with an explicit UTC offset. Inspect the exact message, sender, recipient, Reply-To and time. Any change requires a fresh review hash. These hashes detect changes and do not authenticate operators. Use only on a trusted machine.
+
+```bash
+python -m vm1.delivery_queue approve vm1-data/draft.json --review-hash HASH_FROM_REVIEW --by Denzel
+python -m vm1.delivery_queue list
+python -m vm1.delivery_queue run JOB_ID
+python -m vm1.delivery_queue cancel JOB_ID
+python -m vm1.delivery_queue suppress recipient@example.com --reason opt_out
+```
+
+Review the private draft before approving it. Cancel and suppress are independent actions. Record replies requesting opt-out manually because the sender cannot read Gmail. A suppressed member blocks its whole batch at preflight.
+
+The scheduled time is the earliest permitted dispatch. There is no background worker. Only adding `--send-approved` to run for a specific due job triggers delivery. Each run handles one whole approval. A pre-dispatch authentication error leaves the job queued. Inspect list and Gmail Sent after interruptions, partial results or uncertain outcomes. A running job after a crash stays on hold. Never recreate a campaign to bypass a hold. In-flight and uncertain attempts count toward the rolling cap. Acceptance by Gmail does not prove inbox delivery.
 
 Official references:
 - OAuth for Google APIs: https://developers.google.com/identity/protocols/oauth2
