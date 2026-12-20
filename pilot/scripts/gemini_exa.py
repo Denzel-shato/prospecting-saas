@@ -32,6 +32,28 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def rate_delay(exc):
+    """Retain only numeric server instructions, never raw API error text."""
+    delays = []
+    def add(value):
+        if isinstance(value,str) and value.isascii() and value.isdigit() and len(value)<=9:
+            delays.append(int(value))
+    add((exc.headers or {}).get("Retry-After"))
+    try:
+        details = json.loads(exc.read(65536))["error"]["details"]
+        for item in details:
+            if isinstance(item,dict) and item.get("@type")=="type.googleapis.com/google.rpc.RetryInfo":
+                value = item.get("retryDelay")
+                if isinstance(value,str) and value.endswith("s"):
+                    seconds,_,fraction = value[:-1].partition(".")
+                    add(seconds)
+                    if fraction and delays:
+                        delays[-1] += 1
+    except (KeyError,ValueError,TypeError,OSError,HTTPException):
+        pass
+    return max(delays,default=None)
+
+
 def post(provider, key, body):
     headers = {"Content-Type":"application/json"}
     if provider == "exa":
@@ -52,6 +74,12 @@ def post(provider, key, body):
                 raise ValueError
             return result
     except HTTPError as exc:
+        if provider=="gemini" and exc.code==429:
+            delay = rate_delay(exc)
+            error = ResearchUnavailable("gemini HTTP 429." + (
+                f" Retry after {delay}s." if delay is not None else " No retry delay provided."))
+            error.retry_after = delay
+            raise error from None
         raise ResearchUnavailable(f"{provider} HTTP {exc.code}.") from None
     except (OSError,ValueError,HTTPException) as exc:
         cause = exc.reason if isinstance(exc,URLError) else exc
@@ -123,6 +151,8 @@ class Trial:
             raise ResearchUnavailable("Pricing check failed. Further requests disabled.")
         if target.exists():
             return json.loads(target.read_text())
+        if provider=="exa" and getattr(self,"cache_only_exa",False):
+            raise ResearchUnavailable("Pending Exa cache missing. No new search attempted.")
         if self.count(provider)>=(MAX_EXA if provider=="exa" else MAX_MODEL):
             raise ResearchUnavailable(provider+" attempt limit reached.")
         if provider=="exa" and any(e["digest"]==digest for e in self.log):
