@@ -261,6 +261,9 @@ def research_company(cand: Candidate, fetcher: PoliteFetcher,
         "people_pages_inaccessible" if people_pages else "no_people_page_fetched")
     # Campaign triage is independent of ICP qualification and carries no reply/budget prediction.
     rec["prioritisation"] = prioritise_company(rec)
+    if policy.id == "denzel-operations-us-v1":
+        from .operations import research_hints
+        rec["research_hints"] = research_hints(key, snaps)
     return rec
 
 

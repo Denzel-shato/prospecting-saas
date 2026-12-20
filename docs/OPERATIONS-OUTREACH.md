@@ -27,3 +27,19 @@ python -m vm1.delivery_queue review vm1-data/january-review.json
 ```
 
 Preparation refuses to overwrite a draft. Neither command grants approval or sends mail. Keep private data under the ignored runs and vm1-data directories. The separate delivery queue requires explicit approval and dispatch.
+
+## Reading the pilot results
+
+Each discovery run writes aggregate counts to `outreach/metrics.json`. To inspect an existing outreach run offline from the pilot directory, use the following command.
+
+```bash
+python -m vm1.pilot_metrics runs/RUN_ID
+```
+
+- Check the state first. A blocked discovery source with zero attempts has no measurable yield. A completed run with reachable websites but zero reviews is a valid result.
+- Raw counts precede deduplication. Reachable, qualified, problem signal and published inbox counts are separate measurements across all researched companies. They can overlap. The first hold reason explains why a particular company did not reach a draft.
+- Reviews per 100 researched uses the actual number of research attempts, including unreachable websites. Check review_cap_excluded before comparing runs with different limits. The figure is not a prediction of daily sends, replies or purchases.
+- The current profile looks for contact and booking information early within the existing four-page secondary budget. Historical capacity issues, manual approval and website/inventory disconnects may appear as research_hints in the private index. Those hints never increase a score or qualify a draft. Check whether the issue persists and whether manual review is intentional. A fetch date does not establish when a statement was written.
+- Scope checks prioritise questions about stated consequences and the number of workflows involved. The USD 1,500 floor remains a manual judgement. Validate recurrence, volumes, staff effort, financial impact and the buyer's ability to act. No project budget is inferred.
+
+Older runs cannot reconstruct hints that were never collected. Keep private evidence and inboxes local. The aggregate metrics file omits identities and source text.

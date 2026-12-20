@@ -15,6 +15,7 @@ from .evidence import ASSERTABLE_LEVELS, make_id
 from .fetch import PoliteFetcher
 from .pipeline import RunConfig, run_pipeline
 from .policy import load_policy
+from .pilot_metrics import scope_check, summarise
 from .prioritisation import prioritise_company
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,7 @@ ROUTES = ("operations", "business", "office", "hello", "contact", "team", "enqui
           "inquiries", "enquiry", "info", "partnerships", "sales")
 UNSAFE = re.compile(r"[@{}<>]|https?://|www\.|[\x00-\x1f]|\b(?:resolved|fixed|no longer|used to|"
                     r"previously|once had|stopped|never|not manually|do not have|don't have|"
+                    r"historically|in the past|until recently|back in 20[0-9]{2}|had a backlog|"
                     r"no backlog|no delays|without delays|last year|formerly)\b", re.I)
 
 
@@ -50,6 +52,12 @@ def campaign_policy():
                seller="Denzel Shato, software and automation consultant",
                notes="Experimental triage. A human must validate scope, evidence and contact.",
                drafts={"enabled": True})
+    raw["policy_version"] = "1.1.0"
+    raw["page_selection"].update(
+        extra_segments={"service_hub": ["booking", "book", "appointments", "faq", "faqs",
+                                       "request-service", "request-an-estimate"],
+                        "contact": ["customer-service"]},
+        slot_order=["contact", "about", "service", "service", "team", "work", "service_other", "detail"])
     return load_policy(raw)
 
 
@@ -114,12 +122,14 @@ def shortlist(companies, limit, excluded=(), suppressed=()):
             seen.add(domain)
             selected.append(make_review(company, domain, priority, signals, route))
             continue
-        held.append({"domain": company["domain"], "reason": reason})
+        held.append({"domain": company["domain"], "reason": reason,
+                     "research_hints": company.get("research_hints", [])})
     return {"reviews": selected, "held": held, "counts": dict(Counter(h["reason"] for h in held))}
 
 
 def make_review(company, domain, priority, signals, route):
-    signal = max(signals, key=lambda e: bool(re.search(r"\b\d+\b|\bhours?\b|\bdays?\b", e["excerpt"])))
+    scope = scope_check(signals)
+    signal = max(signals, key=lambda e: e["id"] in scope["consequence_evidence_ids"])
     topic, proposal = ANGLES[signal["value"]]
     if {s["value"] for s in signals} >= {"manual_data_handling", "integration_gap"}:
         topic = "Keeping updates consistent across your tools"
@@ -137,7 +147,7 @@ def make_review(company, domain, priority, signals, route):
     return {"status": "UNSENT_DRAFT", "domain": domain, "company": company["name"], "priority": priority,
             "leaders_for_review": company["decision_makers"], "evidence": signals,
             "opportunity": company["score"]["opportunity"], "project_floor_usd": 1500,
-            "scope_supports_floor": False, "evidence_confirmed_current": False, "item": item}
+            "scope_check": scope, "scope_supports_floor": False, "evidence_confirmed_current": False, "item": item}
 
 
 def prepare(reviews, campaign, due, suppression):
@@ -201,11 +211,15 @@ def discover(args):
     for number, review in enumerate(report.pop("reviews"), 1):
         filename = f"{number:03}.json"
         write_json(path / filename, review)
-        index.append({"file": filename, "domain": review["domain"], "priority": review["priority"]})
+        index.append({"file": filename, "domain": review["domain"], "priority": review["priority"],
+                      "scope_basis": review["scope_check"]["basis"]})
     report.update(shortlist=index, suppression_checked=suppression.path.is_file(),
                   excluded_domains=sorted(excluded), discovery=result["manifest"]["discovery_status"],
                   researched=len(result["companies"]), policy=policy.raw)
     write_json(path / "index.json", report)
+    metrics = summarise(result["manifest"], result["companies"], report)
+    write_json(path / "metrics.json", metrics)
+    print("Pilot status", metrics["state"])
     print(f"{len(index)} unsent reviews from {report['researched']} researched. See {path}/index.json")
     print("Held by reason", report["counts"])
     for adapter in report["discovery"]:
