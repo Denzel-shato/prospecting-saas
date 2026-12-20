@@ -8,6 +8,8 @@ Run `python -m scripts.field_trial --compare` inside pilot. Supply a Gemini key 
 
 The first comparison requests one independent assessment each from Gemini 3.5 Flash-Lite and Gemini 3.8 Flash. Both see the same numbered evidence, including old report quotations and limited cached text from matching public URLs. They do not receive prior scores, each other's decisions or the control labels. Company names may appear in public text. Rows without evidence remain missing. Model availability and quotas depend on the account. This uses a separate Gemini ledger capped at 60 attempts for this phase. Repeated identical requests reuse successful local responses.
 
+When Gemini returns a malformed rating, the comparison lists the case ID, field and allowed range. It keeps valid rows and requests one correction batch per affected model using only the affected cases. The original and correction responses are cached separately. Rerun the same command in the same worktree without clearing the cache. Invalid corrections remain on hold. Unresolved controls block fresh searches. An affected model can require one additional Gemini request, with zero Exa calls in comparison mode.
+
 The seven synthetic controls cover three recurring operational failures, three negative examples and one development project. Passing requires identifying all three failures, no false problem calls on the other four, and recognizing the development project. Passing is a smoke test. A correct decision on a synthetic case cannot establish real-world lead quality. Inspect the saved reasoning on actual cases, especially disagreements. A prior problem call is a model prediction, not an independently verified outcome.
 
 ## Run fresh research
