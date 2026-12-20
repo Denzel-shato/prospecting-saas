@@ -67,6 +67,65 @@ class FieldTests(unittest.TestCase):
             ft.plan(self.client,[],ft.BACKUP)
         self.send.assert_called_once()
 
+    @patch("scripts.field_trial.time.sleep")
+    def test_429_retry_requires_short_server_delay(self,sleep):
+        from scripts import gemini_exa as api
+        from io import BytesIO
+        from urllib.error import HTTPError
+        details={"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"6.3s"}]}}
+        failure=HTTPError("https://example.org",429,"sensitive",{"Retry-After":"5"},BytesIO(json.dumps(details).encode()))
+        with patch.object(api,"build_opener") as opener:
+            opener.return_value.open.side_effect=failure
+            with self.assertRaises(ResearchUnavailable) as caught:
+                api.post("gemini","secret",{})
+        self.assertEqual(caught.exception.retry_after,7)
+        self.send.side_effect=[caught.exception,gem(dict(rows=[score(1)]))]
+        ft.rated(self.client,ft.BACKUP,[dict(id=1,lines={1:TEXT})])
+        sleep.assert_called_once_with(7)
+        for delay in (None,120):
+            exc=ResearchUnavailable("gemini HTTP 429.")
+            exc.retry_after=delay
+            self.send.side_effect=exc
+            with self.assertRaisesRegex(ResearchUnavailable,"planning.*429"):
+                ft.plan(self.client,[],ft.BACKUP)
+        self.assertEqual(self.send.call_count,4)
+        self.assertEqual(sleep.call_count,1)
+
+    def test_resume_blocks_cache_miss_and_stops_after_cached_round(self):
+        folder=self.path/"ledger"
+        folder.mkdir()
+        send=Mock(return_value=dict(results=[],costDollars={"total":0.004}))
+        exa=ft.Trial(folder,"","mock",send)
+        exa.log=[dict(provider="exa",digest=str(i),cost="0.004") for i in range(21)]
+        market=dict(sector="logistics",country="Canada",query="Canada delivery notices")
+        ft.save(self.path/"field-report.json",dict(history=[],results=[]))
+        ft.save(self.path/"pending.json",market)
+        r=ft.run_rounds(self.client,exa,Fetch({}),self.path,OLD,pending_only=True)
+        self.assertIn("cache missing",r["interruption"])
+        self.assertEqual(exa.count("exa"),21)
+        send.assert_not_called()
+        exa.cache_only_exa=False
+        exa.search(market["query"],[])
+        r=ft.run_rounds(self.client,ft.Trial(folder,"","",send),Fetch({}),self.path,OLD,pending_only=True)
+        self.assertEqual(r["usage"]["exa_attempts"],22)
+        self.assertEqual(r["summary"]["countries"],["Canada"])
+        self.assertFalse((self.path/"pending.json").exists())
+        send.assert_called_once()
+        self.send.assert_not_called()
+
+    def test_offline_field_audit(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        rows=[dict(domain="a.example",status="unverified",attempts=[dict(outcome="robots_policy")]),
+              dict(domain="b.example",status="unverified",attempts=[dict(outcome="read")]),
+              dict(domain="c.example",status="review_disagreement",assessments={
+                  ft.MODEL:dict(label="problem",state="ongoing",failure=1,consequence=2)})]
+        ft.save(self.path/"field-report.json",dict(history=[],results=rows))
+        with redirect_stdout(StringIO()) as out:
+            ft.audit(self.path)
+        for token in ("robots_policy","read without usable text","failure/harm 1 2"):
+            self.assertIn(token,out.getvalue())
+
     def test_current_harm_required(self):
         cases=[dict(id=i,lines={1:"We used to rekey sales.",2:"Latest update."}) for i in range(1,5)]
         self.send.return_value=gem(dict(rows=[
