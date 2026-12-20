@@ -1,0 +1,17 @@
+name: Current web trial
+on:
+  push:
+    branches: [build/current-web-trial-01]
+    paths: ['.github/workflows/current-web-check.yml']
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: pilot
+        run: python3 -m vm1.live_research --web --out "$RUNNER_TEMP/discovery.json" --limit 12
