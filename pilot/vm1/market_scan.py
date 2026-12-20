@@ -81,7 +81,7 @@ def balanced(rows, excluded):
         keys = [k for k in keys if groups[k]]
 
 
-def inspect_site(row, fetcher):
+def inspect_site(row, fetcher, judge=None):
     domain = row["domain"]
     home = page(fetcher,row["url"],domain)
     if not home:
@@ -111,6 +111,10 @@ def inspect_site(row, fetcher):
         if verify_evidence(ev,by_url) and not STALE.search(ev.excerpt):
             evidence.append(dict(category=ev.value, excerpt=ev.excerpt, source_url=ev.source_url,
                                  fetched_at=ev.fetched_at))
+    if judge is not None:
+        from .semantic_review import assess_pages
+        assessment = assess_pages(domain, pages, judge)
+        row = dict(row, semantic=assessment, rule_match=bool(evidence))
     if not evidence:
         return dict(row,status="no_confirmed_signal")
     visit(("team","our-team","meet-the-team","leadership","about-us","about","our-story","staff","our-staff"))
@@ -131,6 +135,15 @@ def benchmark(results, manual=None):
     stats = {"total":metrics(results)}
     for key in ("source","sector","market"):
         stats[key] = {v:metrics([r for r in results if r[key]==v]) for v in sorted({r[key] for r in results})}
+    assessed = [row for row in results if "semantic" in row]
+    if assessed:
+        stats["shadow"] = {
+            "sites":len(assessed),
+            "passages":sum(r["semantic"]["examined"] for r in assessed),
+            "model_only":sum(bool(r["semantic"]["findings"]) and not r["rule_match"] for r in assessed),
+            "rules_only":sum(r["rule_match"] and not r["semantic"]["findings"] for r in assessed),
+            "both":sum(r["rule_match"] and bool(r["semantic"]["findings"]) for r in assessed),
+        }
     if manual is not None:
         for key in ("contacted", "replies", "researched", "reviews"):
             if manual.get(key) is not None and (type(manual[key]) is not int or manual[key] < 0):
@@ -148,7 +161,7 @@ def benchmark(results, manual=None):
     return stats
 
 
-def scan(limit, offset, excluded):
+def scan(limit, offset, excluded, judge=None):
     rows, sources = [], {}
     for client, method, groups in [(ApiClient(timeout=35),directory,SECTORS),
                                    (BreweryClient(timeout=20),breweries,MARKETS)]:
@@ -163,7 +176,7 @@ def scan(limit, offset, excluded):
             time.sleep(2)
     fetcher = PoliteFetcher(timeout=8)
     candidates = list(balanced(rows,excluded))
-    results = [inspect_site(row,fetcher) for row in candidates[:limit]]
+    results = [inspect_site(row,fetcher,judge) for row in candidates[:limit]]
     results.sort(key=lambda r:(r["status"]!="review",not r.get("direct"),not r.get("role_inbox")))
     return dict(sources=sources,pool=len(candidates),benchmark=benchmark(results),results=results)
 
@@ -173,6 +186,7 @@ def main():
     parser.add_argument("--limit", type=int, default=12)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--exclude", type=Path)
+    parser.add_argument("--shadow-model", type=Path, help="Compare local model without changing shortlist")
     parser.add_argument("--manual", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -193,7 +207,11 @@ def main():
             pass
         else:
             os.environ["SSL_CERT_FILE"] = certifi.where()
-    report = scan(args.limit,args.offset,excluded)
+    judge = None
+    if args.shadow_model:
+        from .semantic_review import LocalJudge
+        judge = LocalJudge(args.shadow_model)
+    report = scan(args.limit,args.offset,excluded,judge)
     report["benchmark"] = benchmark(report["results"], manual)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x") as output:
