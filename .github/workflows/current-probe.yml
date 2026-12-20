@@ -1,0 +1,34 @@
+name: Search format
+on:
+  push:
+    branches: [build/current-source-format-01]
+    paths: ['.github/workflows/current-probe.yml']
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: pilot
+        run: |
+          python3 - <<'PY'
+          from vm1.discovery import ApiClient
+          from urllib.parse import urlencode
+          import time
+          class Web(ApiClient):
+              ALLOWED_HOSTS = {"api.mwmbl.org"}
+          def schema(item):
+              if isinstance(item, list):
+                  return [len(item), schema(item[0]) if item else None]
+              if isinstance(item, dict):
+                  return {k:schema(v) for k,v in list(item.items())[:10]}
+              return type(item).__name__
+          for q in ['"our inventory is not updated in real time"', 'inventory stock availability orders', 'order shipping inventory']:
+              data = Web(timeout=15).request_json('GET','https://api.mwmbl.org/api/v2/search/?'+urlencode(dict(q=q)))
+              print('providers',schema(data))
+              time.sleep(2)
+          PY
