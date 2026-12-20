@@ -29,6 +29,44 @@ class FieldTests(unittest.TestCase):
         self.send=Mock()
         self.client=ft.Trial(self.path,"fake","",self.send)
 
+    @patch("scripts.field_trial.time.sleep")
+    def test_planning_outage_falls_back_without_repeating_search(self,sleep):
+        fail=ResearchUnavailable("gemini HTTP 503.")
+        plan=dict(sector=ft.SECTORS[0],country=ft.COUNTRIES[0],niche="craft",query="order delays",why="cost")
+        self.send.side_effect=[fail,fail,gem(plan),fail,fail,fail]
+        folder=self.path/"ledger"
+        folder.mkdir()
+        send=Mock(return_value=dict(results=[dict(url="https://shop.example/",text=TEXT)],costDollars={"total":0.004}))
+        exa=ft.Trial(folder,"","mock",send)
+        exa.log=[dict(provider="exa",digest=str(i),cost="0.004") for i in range(ft.MAX_EXA-1)]
+        report=ft.run_rounds(self.client,exa,Fetch({}),self.path,OLD,ft.BACKUP)
+        self.assertIn("shortlisting",report["interruption"])
+        self.assertEqual([c.args[2]["model"] for c in self.send.call_args_list],
+                         [ft.BACKUP,ft.BACKUP,ft.MODEL]*2)
+        self.assertEqual(sleep.call_count,2)
+        self.assertEqual(self.client.count("gemini"),6)
+        self.send.side_effect=[gem(dict(picks=[]))]
+        report=ft.run_rounds(self.client,ft.Trial(folder,"","",send),Fetch({}),self.path,OLD,ft.BACKUP)
+        self.assertIsNone(report["interruption"])
+        self.assertEqual(len(report["history"]),1)
+        send.assert_called_once()
+        self.assertTrue((ft.field_folder(self.path,ft.BACKUP)/"field-report.json").exists())
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_planning_failure_keeps_exa_untouched(self,sleep):
+        self.send.side_effect=ResearchUnavailable("gemini HTTP 503.")
+        exa=ft.Trial(self.path,"","mock",Mock())
+        report=ft.run_rounds(self.client,exa,Fetch({}),self.path,OLD,ft.BACKUP)
+        self.assertIn("market planning",report["interruption"])
+        self.assertEqual(self.send.call_count,3)
+        exa.send.assert_not_called()
+
+    def test_no_fallback_on_access_error(self):
+        self.send.side_effect=ResearchUnavailable("gemini HTTP 403.")
+        with self.assertRaises(ResearchUnavailable):
+            ft.plan(self.client,[],ft.BACKUP)
+        self.send.assert_called_once()
+
     def test_current_harm_required(self):
         cases=[dict(id=i,lines={1:"We used to rekey sales.",2:"Latest update."}) for i in range(1,5)]
         self.send.return_value=gem(dict(rows=[
