@@ -1,0 +1,21 @@
+name: Market sample
+on:
+  push:
+    branches: [build/market-source-check-01]
+    paths: ['.github/workflows/market-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - working-directory: pilot
+        run: |
+          python -m vm1.market_scan --limit 12 --out "$RUNNER_TEMP/check.json"
