@@ -1,3 +1,4 @@
+import { Spectre, Launcher } from "./Spectre";
 import { Conversations } from "./Conversations";
 import { Research } from "./Research";
 import { migrateReview } from "./store";
@@ -265,6 +266,7 @@ function Details({
   useEffect(() => {
     const handler = (ev: KeyboardEvent) => {
       if (
+        (ev.target as HTMLElement).closest(".spectre") ||
         ev.ctrlKey ||
         ev.metaKey ||
         ev.altKey ||
@@ -427,6 +429,8 @@ function App({ initial }: { initial: State }) {
   const [intro, setIntro] = useState(
     () => motion && localStorage.getItem("pr.intro") !== "off",
   );
+  const [spectre, summon] = useState(false);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [welcome, play] = useState(intro);
   const stop = useCallback(() => play(false), []);
   function applyScene(i: number) {
@@ -861,6 +865,12 @@ function App({ initial }: { initial: State }) {
           <span>Search</span>
           <kbd>⌘ K</kbd>
         </button>
+        <Launcher
+          launch={() => {
+            menu(false);
+            summon(true);
+          }}
+        />
         <nav>
           <div className="group">Workspace</div>
           {navItem(0, LayoutGrid)}
@@ -1146,8 +1156,34 @@ function App({ initial }: { initial: State }) {
           table
         )}
       </main>
+      {spectre && (
+        <Spectre
+          host={host}
+          state={state}
+          rows={rows}
+          page={sections[page]}
+          current={overlay === "Details" ? selected : undefined}
+          motion={motion}
+          close={() => summon(false)}
+          navigate={(i, row) => {
+            if (
+              busy.current ||
+              (overlay && overlay !== "Details") ||
+              dirty.current
+            )
+              return false;
+            if (row) open(row);
+            else nav(i);
+            return true;
+          }}
+        />
+      )}
       {overlay && (
         <Modal name={overlay} close={close}>
+          <div ref={setHost} />
+          {overlay === "Details" && !spectre && (
+            <Launcher launch={() => summon(true)} />
+          )}
           {overlay === "Details" && selected && (
             <Details
               key={selected.domain}

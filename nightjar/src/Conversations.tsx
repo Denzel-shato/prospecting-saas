@@ -32,7 +32,7 @@ type Conversation = {
   stamp: number;
   replies: Message[];
 };
-type Mailbox = {
+export type Mailbox = {
   connected: boolean;
   enabled: boolean;
   busy: boolean;
@@ -434,3 +434,4 @@ export function Conversations({
     </section>
   );
 }
+

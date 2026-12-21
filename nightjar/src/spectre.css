@@ -1,0 +1,212 @@
+.app .summon {
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--gold) 25%, var(--border));
+  margin-top: 6px;
+}
+.inside > .summon {
+  align-self: flex-start;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.spectre,
+.sp-mini {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 20;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 22px;
+  box-shadow: 0 22px 70px #0005;
+  color: var(--text);
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.sp-mini {
+  color: var(--gold);
+  padding: 12px 18px;
+}
+.spectre {
+  width: min(386px, 100vw - 24px);
+  height: min(628px, 100dvh - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  background: radial-gradient(
+    ellipse at 50% 33%,
+    color-mix(in srgb, var(--gold) 6%, var(--card)),
+    var(--card) 60%
+  );
+}
+.sp-bar,
+.sp-controls,
+.spectre form,
+.sp-wave,
+.sp-prompts,
+.sp-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.sp-bar strong {
+  margin-right: auto;
+  color: var(--gold);
+  font: 11px Plex;
+  letter-spacing: 0.13em;
+}
+.sp-bar button,
+.spectre form button,
+.sp-controls button {
+  color: var(--sub);
+  width: 31px;
+  height: 31px;
+  border-radius: 50%;
+}
+.sp-bar button:hover,
+.spectre form button:hover,
+.sp-controls button:hover {
+  background: var(--hover);
+  color: var(--gold);
+}
+.sp-stage {
+  text-align: center;
+  margin: auto 0 0;
+}
+.spectre-art {
+  color: #ffeaca;
+  --gold: #efbd7a;
+  --border: #665641;
+}
+.spectre-art svg {
+  width: min(210px, 32dvh);
+  height: auto;
+  filter: drop-shadow(0 7px 16px #0002);
+}
+.answered .spectre-art svg {
+  width: min(106px, 16dvh);
+}
+.sp-title {
+  font: 34px News;
+  margin-top: 10px;
+}
+.answered .sp-title {
+  font-size: 23px;
+}
+.sp-wave {
+  height: 18px;
+  gap: 3px;
+}
+.sp-wave i {
+  background: var(--gold);
+  width: 2px;
+  border-radius: 4px;
+  transform: scaleY(0.25);
+}
+.sp-stage:not([data-state="Ready"]) i {
+  animation: spbeat 0.68s alternate infinite ease-in-out;
+}
+@keyframes spbeat {
+  to {
+    transform: scaleY(1);
+  }
+}
+.sp-prompts {
+  flex-wrap: wrap;
+  margin: 0 auto auto;
+}
+.sp-prompts button,
+.sp-log button {
+  font-size: 12px;
+  border: 1px solid var(--border);
+  padding: 7px 11px;
+  border-radius: 20px;
+  color: var(--sub);
+}
+.sp-log {
+  min-height: 80px;
+  flex: 1;
+  overflow: auto;
+  line-height: 1.55;
+  white-space: pre-line;
+  padding: 0 6px;
+}
+.sp-log button {
+  margin: 7px 5px 0 0;
+  color: var(--gold);
+}
+.sp-q {
+  background: var(--hover);
+  margin: 14px 0 10px auto;
+  padding: 7px 13px;
+  border-radius: 15px 15px 2px;
+  width: fit-content;
+  color: var(--sub);
+  font-size: 13px;
+}
+.spectre form {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  padding: 4px 7px;
+  background: var(--bg);
+}
+.spectre form input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 8px;
+}
+.sp-controls {
+  gap: 14px;
+}
+.sp-controls button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  background: var(--hover);
+}
+.sp-controls button:nth-child(2) {
+  color: var(--ink);
+  background: var(--gold);
+}
+.sp-controls button:last-child {
+  background: #ad2b30;
+  color: white;
+}
+.sp-note,
+.spectre [role="alert"] {
+  font: 12px Space;
+  text-align: center;
+  color: var(--muted);
+}
+.spectre [role="alert"] {
+  color: var(--gold);
+}
+@media (min-width: 1150px) {
+  dialog.detail:has(.spectre) {
+    margin-right: calc(50vw - 128px);
+  }
+}
+@media (max-width: 600px) {
+  .spectre {
+    right: 12px;
+    bottom: 12px;
+  }
+}
+@media (max-height: 590px) {
+  .spectre-art,
+  .sp-wave {
+    display: none;
+  }
+  .spectre {
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spectre * {
+    animation: none !important;
+  }
+}

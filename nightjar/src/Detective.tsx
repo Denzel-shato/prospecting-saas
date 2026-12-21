@@ -1,7 +1,15 @@
 import { useEffect, useRef } from "react";
 
 // An independent lens samples the same drawing at a larger scale.
-export function Detective({ onDone }: { onDone: () => void }) {
+export function Detective({
+  onDone,
+  mode,
+  still,
+}: {
+  onDone?: () => void;
+  mode?: string;
+  still?: boolean;
+}) {
   const ref = useRef<SVGSVGElement>(null);
   const skip = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -21,11 +29,25 @@ export function Detective({ onDone }: { onDone: () => void }) {
     let frame = 0;
     skip.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onDone();
+      if (e.key === "Escape") onDone?.();
     };
-    window.addEventListener("keydown", key);
+    if (!mode) window.addEventListener("keydown", key);
     function tick(now: number) {
-      const t = (now - began) / 1000;
+      const elapsed = (now - began) / 1000;
+      const t = mode
+        ? still
+          ? 1.6
+          : 1.08 +
+            0.94 *
+              Math.sin(
+                elapsed *
+                  (mode === "Thinking"
+                    ? 3
+                    : mode === "Listening"
+                      ? 1.35
+                      : 0.72),
+              )
+        : elapsed;
       const ease = (a: number, b: number) => {
         const n = Math.min(1, Math.max(0, (t - a) / (b - a)));
         return n * n * (3 - 2 * n);
@@ -39,7 +61,9 @@ export function Detective({ onDone }: { onDone: () => void }) {
         49 * (1 - ease(0, 0.54)) +
         9 * Math.sin(Math.PI * ease(0.84, 1.43)) +
         13 * ease(2.04, 2.38);
-      const tilt = 3 * look;
+      const tilt =
+        3 * look +
+        (mode === "Speaking" && !still ? 1.6 * Math.sin(elapsed * 8) : 0);
       const motion =
         "translate(" + look * 5 + " 0) rotate(" + tilt + " 140 165)";
       face.setAttribute("transform", motion);
@@ -65,23 +89,23 @@ export function Detective({ onDone }: { onDone: () => void }) {
       arm.setAttribute("d", "M212 223 Q222 209 " + hx + " " + hy);
       shine.setAttribute("opacity", String(ease(1.4, 1.58) - ease(1.58, 1.86)));
       if (t >= 2.55) {
-        onDone();
+        onDone?.();
         return;
       }
-      frame = requestAnimationFrame(tick);
+      if (!mode || !still) frame = requestAnimationFrame(tick);
     }
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", key);
     };
-  }, [onDone]);
+  }, [onDone, mode, still]);
   return (
     <div
-      className="entrance"
-      role="dialog"
-      aria-label="ProspectR introduction"
-      aria-modal="true"
+      className={mode ? "spectre-art" : "entrance"}
+      role={mode ? undefined : "dialog"}
+      aria-label={mode ? undefined : "ProspectR introduction"}
+      aria-modal={mode ? undefined : true}
     >
       <svg
         viewBox="0 0 280 274"
@@ -290,13 +314,17 @@ export function Detective({ onDone }: { onDone: () => void }) {
           />
         </g>
       </svg>
-      <div className="word">
-        Prospect<b>R</b>
-      </div>
-      <div className="intro-label">Prospect intelligence</div>
-      <button ref={skip} onClick={onDone}>
-        Skip intro <kbd>Esc</kbd>
-      </button>
+      {!mode && (
+        <>
+          <div className="word">
+            Prospect<b>R</b>
+          </div>
+          <div className="intro-label">Prospect intelligence</div>
+          <button ref={skip} onClick={onDone}>
+            Skip intro <kbd>Esc</kbd>
+          </button>
+        </>
+      )}
     </div>
   );
 }
