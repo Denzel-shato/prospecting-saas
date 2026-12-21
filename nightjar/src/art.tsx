@@ -2,14 +2,29 @@ import { memo } from "react";
 export function Mark() {
   return (
     <svg
-      width="37"
-      height="38"
-      viewBox="0 0 50 48"
+      width="36"
+      height="40"
+      viewBox="0 0 48 50"
       fill="currentColor"
       aria-hidden="true"
     >
-      <path d="M1 3 28 17 34 22 44 17 49 18 42 21 32 31 21 34 13 44 15 34 4 39 18 27 29 25 18 23 8 14 25 20 6 10Z" />
-      <path d="M31 17 22 1 39 16 35 19Z" opacity=".74" />
+      <path d="M9 14 13 3Q15 1 23 4Q30 1 33 4L36 14Q21 17 9 14ZM2 14Q22 20 43 14Q41 20 21 20T2 14Z" />
+      <path d="M8 23Q14 22 20 26Q12 31 8 23ZM22 32C15 26 12 39 6 30Q9 42 22 35Q31 40 35 33Q27 36 22 32ZM13 39 22 42 31 39V47L22 44 13 47Z" />
+      <circle
+        cx="31"
+        cy="25"
+        r="7"
+        stroke="currentColor"
+        strokeWidth="3"
+        fill="var(--side)"
+      />
+      <circle cx="30" cy="25" r="2.5" />
+      <path
+        d="M35 30 44 40"
+        stroke="currentColor"
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

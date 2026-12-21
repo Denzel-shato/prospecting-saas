@@ -1,0 +1,236 @@
+.brand b,
+.mobilebar b,
+.word b {
+  color: var(--gold);
+  font-weight: 520;
+  font-style: italic;
+}
+.brand {
+  gap: 6px;
+  font-size: 27px;
+  padding-inline: 2px;
+}
+.brand > svg {
+  width: 34px;
+}
+.mobilebar span {
+  padding-top: 5px;
+}
+.entrance {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    #211e1a 0%,
+    #101114 55%,
+    #0b0c0d
+  );
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #faf0dc;
+  --gold: #efbd7a;
+  --border: #665641;
+}
+.entrance svg {
+  max-width: 73vw;
+  max-height: 55vh;
+  animation: appear 0.32s ease-out both;
+}
+.entrance .word {
+  font:
+    460 clamp(44px, 6vw, 63px) News,
+    serif;
+  letter-spacing: -0.057em;
+  margin: 10px 0 9px;
+}
+.intro-label {
+  font:
+    10px Plex,
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.28em;
+  color: #d8ad75;
+}
+.entrance button {
+  position: absolute;
+  bottom: 5vh;
+  color: #c4b5a2;
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.entrance button:focus:not(:focus-visible) {
+  outline: none;
+}
+.dial {
+  transform-origin: 140px 138px;
+  animation: turn 45s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.97);
+  }
+}
+.options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.options button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.replay {
+  margin-top: 14px;
+}
+input[type="checkbox"] {
+  accent-color: var(--gold);
+}
+.switch-scene {
+  position: absolute;
+  bottom: 16px;
+  right: 0;
+  border-radius: 50%;
+  height: 30px;
+  width: 30px;
+  color: var(--gold);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.switch-scene:hover {
+  background: var(--hover);
+}
+.switch-scene svg {
+  width: 15px;
+}
+.art.alternative {
+  mask-image:
+    linear-gradient(to right, transparent, #000 20%, #000 78%, transparent),
+    linear-gradient(black 85%, transparent);
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+.ship {
+  animation: fly 27s ease-in-out infinite alternate;
+}
+@keyframes fly {
+  from {
+    transform: translate(81px, 31px);
+  }
+  to {
+    transform: translate(218px, 16px);
+  }
+}
+.lights {
+  animation: lights 3s ease-in-out infinite alternate;
+}
+@keyframes lights {
+  from {
+    opacity: 0.18;
+  }
+  to {
+    opacity: 0.96;
+  }
+}
+.train {
+  animation: train 14s linear infinite;
+}
+@keyframes train {
+  to {
+    stroke-dashoffset: -534;
+  }
+}
+.earth {
+  animation: spin 55s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: translateX(-320px);
+  }
+}
+.route {
+  stroke-dasharray: 3 97;
+  stroke-width: 3;
+  stroke-linecap: round;
+  animation: route 4s ease-in-out infinite;
+}
+@keyframes route {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+.pulse {
+  animation: lights 1.8s alternate ease-in-out infinite;
+}
+.steam {
+  animation: steam 3s ease-in-out infinite;
+}
+@keyframes steam {
+  0% {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  45% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(5px, -16px);
+    opacity: 0;
+  }
+}
+.rain {
+  animation: rain 2s linear infinite;
+}
+@keyframes rain {
+  0% {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-6px, 22px);
+    opacity: 0;
+  }
+}
+.beam {
+  animation: lights 6s ease-in-out infinite alternate;
+}
+.still .art * {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .art * {
+    animation: none !important;
+  }
+}
+@media (max-width: 1230px) {
+  .brand {
+    font-size: 24px;
+    gap: 3px;
+  }
+  .brand > svg {
+    width: 30px;
+  }
+}
+@media (max-width: 720px) {
+  .switch-scene {
+    bottom: 6px;
+    width: 25px;
+    height: 25px;
+  }
+  .art.alternative {
+    opacity: 0.4;
+  }
+  .options button {
+    padding: 0 5px;
+  }
+}

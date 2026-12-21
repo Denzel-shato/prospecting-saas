@@ -1,4 +1,4 @@
-"""Single-user Nightjar. Serve only on loopback. No mail or provider integration."""
+"""Single-user ProspectR. Serve only on loopback. No mail or provider integration."""
 import json
 import os
 import sqlite3

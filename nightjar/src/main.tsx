@@ -32,7 +32,7 @@ import {
   FileJson,
   Sparkle,
 } from "lucide-react";
-import { Landscape, Mark } from "./art";
+import { Mark } from "./art";
 import {
   check,
   connected,
@@ -48,6 +48,10 @@ import {
 } from "./store";
 import prompt from "./prompt.txt?raw";
 import "./style.css";
+import { Scene, scenes } from "./Scenes";
+import { Detective } from "./Detective";
+import { useCallback } from "react";
+import "./branding.css";
 const sections = [
   "Overview",
   "Prospects",
@@ -384,6 +388,23 @@ function Details({
   );
 }
 function App({ initial }: { initial: State }) {
+  const [scene, setScene] = useState(() =>
+    Math.max(0, scenes.indexOf(localStorage.getItem("pr.scene") || "")),
+  );
+  const [motion, setMotion] = useState(
+    () =>
+      localStorage.getItem("pr.motion") !== "off" &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [intro, setIntro] = useState(
+    () => motion && localStorage.getItem("pr.intro") !== "off",
+  );
+  const [welcome, play] = useState(intro);
+  const stop = useCallback(() => play(false), []);
+  function applyScene(i: number) {
+    localStorage.setItem("pr.scene", scenes[i]);
+    setScene(i);
+  }
   const [state, save] = useState(initial),
     [page, go] = useState(0),
     [overlay, show] = useState<Overlay>(null),
@@ -515,7 +536,12 @@ function App({ initial }: { initial: State }) {
   }
   useEffect(() => {
     function handle(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !overlay) {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        !overlay &&
+        !welcome
+      ) {
         e.preventDefault();
         find("");
         show("Search");
@@ -534,7 +560,7 @@ function App({ initial }: { initial: State }) {
       window.removeEventListener("keydown", handle);
       window.removeEventListener("beforeunload", leave);
     };
-  }, [overlay]);
+  }, [overlay, welcome]);
   const metric = (type: Stage) => rows.filter((r) => r.stage === type).length;
   const navItem = (i: number, Icon: typeof Star, count?: number) => (
     <button
@@ -708,10 +734,12 @@ function App({ initial }: { initial: State }) {
       )}
     </div>
   );
+  if (welcome) return <Detective onDone={stop} />;
   return (
     <div
       className={
         "app " +
+        (motion ? "" : "still ") +
         theme +
         (collapsed ? " folded" : "") +
         (mobile ? " expanded" : "") +
@@ -728,7 +756,9 @@ function App({ initial }: { initial: State }) {
       <aside>
         <div className="brand">
           <Mark />
-          <span>Nightjar</span>
+          <span>
+            Prospect<b>R</b>
+          </span>
           <button
             className="icon"
             aria-label="Toggle sidebar"
@@ -797,13 +827,31 @@ function App({ initial }: { initial: State }) {
             <Menu />
           </button>
           <Mark />
-          Nightjar
+          <span>
+            Prospect<b>R</b>
+          </span>
           <button onClick={() => show("Import prospects")}>
             <Upload />
           </button>
         </div>
         <header>
-          {page === 0 && <Landscape />}
+          {page === 0 && (
+            <>
+              <Scene id={scene} />
+              <button
+                className="switch-scene"
+                aria-label="Change animated scene"
+                title={"Change scene · " + scenes[scene]}
+                onClick={() => {
+                  const i = (scene + 1) % scenes.length;
+                  applyScene(i);
+                  notify(scenes[i]);
+                }}
+              >
+                <Sparkle />
+              </button>
+            </>
+          )}
           <div>
             <div className="eyebrow date">
               {page === 0 ? (
@@ -817,7 +865,7 @@ function App({ initial }: { initial: State }) {
                   })}
                 </>
               ) : (
-                "Nightjar / Workspace"
+                "ProspectR / Workspace"
               )}
             </div>
             <h1>
@@ -1036,6 +1084,58 @@ function App({ initial }: { initial: State }) {
           {overlay === "Preferences" && (
             <>
               <h2>Workspace</h2>
+              <h4>Overview illustration</h4>
+              <div className="options">
+                {scenes.map((title, i) => (
+                  <button
+                    key={title}
+                    className="outline"
+                    aria-pressed={i === scene}
+                    onClick={() => {
+                      applyScene(i);
+                      nav(0);
+                    }}
+                  >
+                    {i === scene && <Check />}
+                    {title}
+                  </button>
+                ))}
+              </div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={motion}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setMotion(on);
+                    localStorage.setItem("pr.motion", on ? "on" : "off");
+                  }}
+                />{" "}
+                Animate the overview
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={intro}
+                  disabled={!motion}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setIntro(on);
+                    localStorage.setItem("pr.intro", on ? "on" : "off");
+                  }}
+                />{" "}
+                Play the detective intro on launch
+              </label>
+              <button
+                className="outline replay"
+                onClick={() => {
+                  close();
+                  play(true);
+                }}
+              >
+                Replay detective intro
+              </button>
+              <h4>Local data</h4>
               <p>
                 Denzel Shato ·{" "}
                 {connected ? "Local SQLite database" : "Local browser storage"}
@@ -1058,7 +1158,7 @@ function App({ initial }: { initial: State }) {
                       type: "application/json",
                     }),
                   );
-                  a.download = "nightjar-workspace.json";
+                  a.download = "prospectr-workspace.json";
                   a.click();
                   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
                 }}
@@ -1085,7 +1185,7 @@ load()
   .catch((e) =>
     root.render(
       <p style={{ color: "white", padding: 30 }}>
-        Nightjar could not load. {e.message} Open the file in a browser with
+        ProspectR could not load. {e.message} Open the file in a browser with
         local storage enabled.
       </p>,
     ),
