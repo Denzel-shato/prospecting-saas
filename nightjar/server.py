@@ -288,27 +288,25 @@ def test_spectre_key():
     key = spectre_key()
     if not key:
         raise HTTPException(503, "Save a Gemini API key first.")
-    model = os.getenv("SPECTRE_MODEL", "gemini-2.5-flash")
+    # Check the saved key independently of a hardcoded model. A missing or
+    # retired model must not be reported as a failed Gemini connection.
     req = HttpRequest(
-        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-        data=b'{"contents":[{"parts":[{"text":"Reply OK"}]}],"generationConfig":{"maxOutputTokens":8}}',
-        headers={"Content-Type": "application/json", "x-goog-api-key": key})
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+        headers={"x-goog-api-key": key})
     try:
-        with urlopen(req, timeout=12, context=ssl.create_default_context(cafile=certifi.where())):
+        with urlopen(req, timeout=12, context=ssl.create_default_context(cafile=certifi.where())) as response:
+            data = json.load(response)
+            if not isinstance(data, dict):
+                raise ValueError("Unexpected Gemini response")
             return {"connected": True}
     except HTTPError as error:
-        # Do not echo upstream response bodies: they can contain request details.
         if error.code in (400, 401, 403):
-            raise HTTPException(403, "Gemini rejected the API key or access to model " + model + " (HTTP " + str(error.code) + ").") from None
-        if error.code == 404:
-            raise HTTPException(502, "Gemini model " + model + " was not found or does not support generateContent (HTTP 404). Check SPECTRE_MODEL.") from None
+            raise HTTPException(403, "Gemini rejected the API key or project permissions (HTTP " + str(error.code) + ").") from None
         if error.code == 429:
-            raise HTTPException(429, "Gemini quota or rate limit reached (HTTP 429).") from None
-        if error.code in (500, 502, 503, 504):
-            raise HTTPException(502, "Gemini service returned HTTP " + str(error.code) + ". Try again shortly.") from None
-        raise HTTPException(502, "Gemini returned HTTP " + str(error.code) + " for model " + model + ".") from None
-    except OSError as error:
-        raise HTTPException(502, "Gemini network connection failed (" + type(error).__name__ + ").") from None
+            raise HTTPException(429, "Gemini rate limit reached (HTTP 429).") from None
+        raise HTTPException(502, "Gemini connection check returned HTTP " + str(error.code) + ".") from None
+    except (OSError, ValueError):
+        raise HTTPException(502, "Could not verify the Gemini API connection.") from None
 
 @app.post("/api/spectre/live")
 def live_token():
