@@ -55,6 +55,8 @@ export type Entry = { label: string; time: string };
 export type State = {
   gmail?: {
     ownerTest: string | null;
+    testDetail: string | null;
+    retryTest: boolean;
     sender: string;
     reply: string;
     daily: number;

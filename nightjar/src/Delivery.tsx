@@ -21,6 +21,7 @@ export function Delivery({
   rows: Row[];
   act: (a: Action) => Promise<void>;
 }) {
+  const [checkedSent, setCheckedSent] = useState(false);
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [editing, set] = useState(false);
@@ -66,33 +67,44 @@ export function Delivery({
                 ? "Close review"
                 : "Prepare delivery (" + ready.length + ")"}
             </button>
-            {!g.ownerTest && !editing && (
+            {g.retryTest && !editing && (
+              <label>
+                <input type="checkbox" checked={checkedSent}
+                  onChange={(e) => setCheckedSent(e.target.checked)} />
+                I checked Sent in denzelshato.business@gmail.com and found no “ProspectR delivery test”
+              </label>
+            )}
+            {(!g.ownerTest || g.retryTest) && !editing && (
               <button
                 className="outline"
-                disabled={testing || !g.remaining}
+                disabled={testing || !g.remaining || (g.retryTest && !checkedSent)}
                 onClick={async () => {
                   const owner = "denzelshato.business@gmail.com";
-                  if (!confirm("Send one real email to " + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
+                  if (!confirm((g.retryTest ? "The first result is unknown. A duplicate is possible. Send one more test to " : "Send one real email to ") + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
                   setTesting(true);
                   setFeedback("");
                   try {
                     const res = await fetch("/api/owner-check", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ confirm: owner }),
+                      body: JSON.stringify(g.retryTest
+                        ? { confirm: owner, checkedSentAndMissing: checkedSent }
+                        : { confirm: owner }),
                     });
                     const result = await res.json();
                     if (res.ok && result.status === "sent") {
+                      setTesting(false);
                       await refresh();
                       return;
                     }
                     setFeedback(result.detail || "Check Gmail Sent and reload.");
+                    await refresh();
                   } catch {
                     setFeedback("Connection interrupted. Check Gmail Sent before proceeding.");
                   }
                 }}
               >
-                {testing ? (feedback ? "Test paused" : "Sending test…") : "Send test to myself"}
+                {testing ? (feedback ? "Test paused" : "Sending test…") : g.retryTest ? "Retry test once" : "Send test to myself"}
               </button>
             )}
             <details>
@@ -121,9 +133,8 @@ export function Delivery({
               <p role="status">
                 {g.ownerTest === "sent"
                   ? "Gmail accepted your test. Look for “ProspectR delivery test” in Gmail."
-                  : g.ownerTest
-                    ? "Test attempted. Check Gmail Sent. Automatic retry is disabled."
-                    : feedback + " Reload to refresh status."}
+                  : (g.testDetail || feedback || "The previous test has no confirmed Gmail message ID.") +
+                    " Check Gmail Sent. No automatic retry." + (feedback ? " Reload to refresh status." : "")}
               </p>
             )}
           </div>

@@ -1,5 +1,9 @@
 """Durable local dispatch. Only explicitly confirmed jobs enter this table."""
 import json
+import socket
+import ssl
+import logging
+from urllib.error import HTTPError, URLError
 import os
 import re
 import sys
@@ -82,8 +86,10 @@ def info(q):
     if not q:
         return None
     c = q.config
+    test = owner_result(q)
     return dict(sender=f"Denzel Shato <{c.sender_email}>", reply=c.reply_to,
-                limit=c.per_run_limit, daily=c.daily_limit, ownerTest=test_status(q),
+                testDetail=test["detail"], retryTest=test["retry"],
+                limit=c.per_run_limit, daily=c.daily_limit, ownerTest=test["status"],
                 remaining=max(0, c.daily_limit-q.ledger.capacity_used(now())), footer=FOOTER)
 
 
@@ -233,18 +239,82 @@ SELF_TEST = "prospectr-owner-check-v1"
 OWNER = "denzelshato.business@gmail.com"
 
 
-def test_status(q):
+def owner_result(q):
     with closing(q.ledger._connect()) as db:
-        row = db.execute("SELECT status FROM deliveries WHERE approval_key=?", (SELF_TEST,)).fetchone()
-        return row[0] if row else None
+        row = db.execute("""SELECT approval_key,status,detail FROM deliveries
+            WHERE approval_key IN (?,?) ORDER BY rowid DESC LIMIT 1""",
+            (SELF_TEST, SELF_TEST+"-recovery")).fetchone()
+    if not row:
+        return dict(status=None,detail=None,retry=False)
+    key,status,detail = row
+    return dict(status=status,detail=detail,
+                retry=key==SELF_TEST and status=="outcome_unknown")
+
+
+def test_status(q):
+    return owner_result(q)["status"]
+
+
+def failure_detail(exc):
+    """Only fixed descriptions and status codes may reach logs, storage or the UI."""
+    cause = exc.__cause__ or exc
+    if isinstance(cause, HTTPError):
+        hint = {
+            400:"Gmail rejected the request format.",
+            401:"Check the connected Google account and authorization.",
+            403:"Check Gmail API access and send permission.",
+            429:"Gmail rate limit reached.",
+        }.get(cause.code, "Check Gmail Sent before any further action.")
+        known = {
+            "accessNotConfigured":"Enable the Gmail API in the OAuth project.",
+            "SERVICE_DISABLED":"Enable the Gmail API in the OAuth project.",
+            "insufficientPermissions":"Reconnect Google with Gmail send permission.",
+            "ACCESS_TOKEN_SCOPE_INSUFFICIENT":"Reconnect Google with Gmail send permission.",
+            "dailyLimitExceeded":"Google daily limit reached.",
+            "userRateLimitExceeded":"Google account rate limit reached.",
+            "rateLimitExceeded":"Google rate limit reached.",
+            "domainPolicy":"Google account policy blocks this request.",
+            "failedPrecondition":"Check that Gmail is available for this account.",
+        }
+        try:
+            error = json.loads(cause.read(32768)).get("error", {})
+            for item in error.get("details", []) + error.get("errors", []):
+                if item.get("reason") in known:
+                    hint = known[item["reason"]]
+                    break
+        except Exception:
+            pass
+        return f"Gmail HTTP {cause.code}. {hint}"
+    if isinstance(cause, URLError):
+        cause = cause.reason
+    if isinstance(cause, socket.gaierror):
+        return "DNS lookup failed for gmail.googleapis.com. Check your connection."
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return "Certificate verification failed for Gmail. Check the Mac clock and certificate settings."
+    if isinstance(cause, ssl.SSLError):
+        return "TLS connection to Gmail failed."
+    if isinstance(cause, TimeoutError):
+        return "Gmail timed out. Acceptance is uncertain."
+    if isinstance(cause, OSError):
+        return "Network connection to Gmail failed."
+    if isinstance(cause, (ValueError, GmailDeliveryError)):
+        return "Gmail request or response validation failed. No message ID confirmed."
+    return "Local Gmail sender failed. No message ID confirmed."
 
 
 def owner_check(q, confirmation):
-    """One fixed message per ledger. No prospect, draft or workspace changes."""
+    """Fixed message with a single explicitly confirmed recovery attempt. No prospect, draft or workspace changes."""
     from vm1.gmail_delivery import _refresh_access_token, _send_one
     need(q is not None and q.config.sender_email == OWNER, "Gmail delivery unavailable.")
-    need(confirmation == {"confirm": OWNER}, "Confirm the owner address only.")
-    need(not test_status(q), "Test already attempted. Check Gmail Sent.")
+    prior = owner_result(q)
+    key = SELF_TEST
+    if prior["retry"]:
+        need(confirmation == {"confirm": OWNER,"checkedSentAndMissing": True},
+             "Check Gmail Sent and explicitly confirm the recovery test.")
+        key += "-recovery"
+    else:
+        need(confirmation == {"confirm": OWNER}, "Confirm the owner address only.")
+        need(not prior["status"], "Test already attempted. Check Gmail Sent.")
     msg = dict(sender_identity=f"Denzel Shato <{OWNER}>", recipient=OWNER,
                reply_to=q.config.reply_to, subject="ProspectR delivery test",
                body="This is your ProspectR email delivery check. No prospects were contacted.")
@@ -252,15 +322,17 @@ def owner_check(q, confirmation):
         need(not q.suppression.contains(OWNER), "Owner address is suppressed.")
         token = _refresh_access_token(q.config)
         need(not q.suppression.contains(OWNER), "Owner address is suppressed.")
-        q.ledger.claim(SELF_TEST, SELF_TEST, OWNER, now(), q.config.daily_limit)
+        q.ledger.claim(key, key, OWNER, now(), q.config.daily_limit)
     except GmailDeliveryError as exc:
         raise HTTPException(422, str(exc)) from None
     except (LedgerIntegrityError, OSError):
         raise HTTPException(422, "Check the suppression ledger. No test sent.") from None
     try:
         message_id = _send_one(q.config, token, msg)
-    except Exception:
-        q.ledger.finish(SELF_TEST, "outcome_unknown", now=now())
-        raise HTTPException(502, "Result uncertain. Check Gmail Sent before proceeding.") from None
-    q.ledger.finish(SELF_TEST, "sent", now=now(), message_id=message_id)
+    except Exception as exc:
+        detail = failure_detail(exc)
+        q.ledger.finish(key, "outcome_unknown", now=now(), detail=detail)
+        logging.warning("ProspectR owner test: %s", detail)
+        raise HTTPException(502, detail) from None
+    q.ledger.finish(key, "sent", now=now(), message_id=message_id)
     return {"status": "sent"}

@@ -196,3 +196,42 @@ class OwnerTest(unittest.TestCase):
                 d.owner_check(self.q,self.confirmation)
         self.assertEqual(d.test_status(self.q),"outcome_unknown")
         self.send.assert_called_once()
+
+    def test_legacy_unknown_requires_separate_confirmation(self):
+        self.q.ledger.claim(d.SELF_TEST,d.SELF_TEST,d.OWNER,d.now())
+        self.q.ledger.finish(d.SELF_TEST,"outcome_unknown",now=d.now())
+        self.assertTrue(d.info(self.q)["retryTest"])
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,self.confirmation)
+        recovery=dict(self.confirmation,checkedSentAndMissing=True)
+        d.owner_check(self.q,recovery)
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,recovery)
+        self.send.assert_called_once()
+        self.assertEqual(d.info(self.q)["remaining"],8)
+        self.assertEqual(d.info(self.q)["ownerTest"],"sent")
+        self.assertFalse(d.info(self.q)["retryTest"])
+
+    def test_owner_check_redacts_google_response_and_locks_second_failure(self):
+        import io
+        import vm1.gmail_delivery as gmail
+        self.send.side_effect=TimeoutError()
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,self.confirmation)
+        self.assertIn("timed out",d.info(self.q)["testDetail"])
+        raw=b'{"error":{"message":"PRIVATE","details":[{"reason":"SERVICE_DISABLED"}]}}'
+        error=d.HTTPError("https://example.com",403,"PRIVATE",{},io.BytesIO(raw))
+        with patch.object(gmail,"urlopen",side_effect=error):
+            self.send.side_effect=error
+            with self.assertRaises(HTTPException):
+                d.owner_check(self.q,dict(self.confirmation,checkedSentAndMissing=True))
+        state=d.info(self.q)
+        self.assertIn("403",state["testDetail"])
+        self.assertIn("Enable the Gmail API",state["testDetail"])
+        self.assertNotIn("PRIVATE",str(state))
+        self.assertFalse(state["retryTest"])
+
+    def test_nested_dns_error(self):
+        err = d.GmailDeliveryError("private")
+        err.__cause__ = d.URLError(d.socket.gaierror("private"))
+        self.assertIn("DNS",d.failure_detail(err))
