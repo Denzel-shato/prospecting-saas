@@ -223,3 +223,63 @@ class DiscoveryTests(unittest.TestCase):
         r=run(self.model,self.exa,self.path,self.r)
         self.assertTrue(r["candidates"])
         self.assertGreater(r["offsets"]["1"],20000)
+
+
+class ResolutionTests(unittest.TestCase):
+    def setUp(self):
+        from datetime import date
+        self.today=date(2026,12,21)
+        self.speaker="Jane Rivera"
+        self.turn=self.speaker+": "+QUOTE
+        self.src=dict(url=ROOT,quote=QUOTE,opening=self.speaker,context=self.turn,ending="",date="2025-02-15")
+        self.bio="Jane Rivera is president of Cedar Works."
+        self.update="We still lose two days every week to missing artwork approvals."
+        self.pages=[dict(id=1,url="https://cedar.example/",text=self.bio),
+                    dict(id=2,url="https://cedar.example/news",text="October 5, 2026 "+self.update)]
+        self.answer=dict(company="Cedar Works",affiliation=1,bio=self.bio,attribution=self.turn,
+                         update=2,quote=self.update,date_text="October 5, 2026",date_iso="2026-10-05",
+                         state="ongoing",reason="Recurring delay")
+
+    def verdict(self,**changes):
+        from scripts.discovery_agent import resolution_verdict
+        return resolution_verdict(self.src,self.speaker,self.pages,dict(self.answer,**changes),self.today)
+
+    def test_attributed_and_current_can_only_enter_manual_review(self):
+        self.assertEqual(self.verdict()["status"],"manual_review")
+        self.assertEqual(self.verdict(state="resolved")["status"],"resolved")
+        self.assertIsNone(self.verdict(state="unclear")["domain"])
+
+    def test_roster_or_similar_story_is_not_speaker_proof(self):
+        self.src["context"]="Introducing Jane Rivera and a guest. "+QUOTE
+        result=self.verdict(attribution=self.src["context"])
+        self.assertFalse(result["speaker_confirmed"])
+        self.assertEqual(result["status"],"identity_unresolved")
+        self.assertIsNone(result["domain"])
+        self.assertIn("affiliation",result)
+
+    def test_fabricated_cross_domain_stale_or_future_proof_is_held(self):
+        for change in [dict(bio="Jane Rivera is Cedar Works CEO"),dict(quote="invented"),
+                       dict(date_iso="2026-11-01"),dict(affiliation=True)]:
+            self.assertIsNone(self.verdict(**change)["domain"])
+        self.pages[1]["url"]="https://unrelated.example/"
+        self.assertIsNone(self.verdict()["domain"])
+        self.pages[1]["url"]="https://cedar.example/news"
+        for stamp in ("2025-01-10","2027-01-10"):
+            self.pages[1]["text"]=stamp+" "+self.update
+            self.assertIsNone(self.verdict(date_text=stamp,date_iso=stamp)["domain"])
+
+    def test_resolver_uses_bounded_public_links_and_no_search(self):
+        from scripts.discovery_agent import resolve
+        from tests.test_live_research import Fetch
+        fetch=Fetch({"https://cedar.example/":"<p>"+self.bio+'</p><a href="/news">News</a>',
+                     "https://cedar.example/news":"<p>October 5, 2026 "+self.update+"</p>"})
+        state=dict(start=0,attempted=[],pages=[],links={},seeds=[])
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)
+            send=Mock(side_effect=[gem(dict(speaker=self.speaker,mention=self.speaker,
+                    sites=[ROOT,"https://cedar.example/fake"])),gem(dict(links=[1])),gem(self.answer)])
+            model=Researcher(path,"mock","",send)
+            result=resolve(model,fetch,self.src,path/"case.json",state,set(),self.today)
+        self.assertEqual(result["status"],"manual_review")
+        self.assertEqual(fetch.calls,[p["url"] for p in self.pages])
+        self.assertEqual([c.args[0] for c in send.call_args_list],["gemini"]*3)
