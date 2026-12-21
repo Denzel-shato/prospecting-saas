@@ -8,9 +8,11 @@ For each row give one exact contiguous quote of at most 20 words, its first-part
 
 Find an operational decision-maker and a published work address. Open and cite both role and email sources separately. Prefer current direct owner contacts. No guessed addresses, personal data brokers or deliverability claims. Use review only for strong evidence, a credible commercial case and a named direct route. Use hold for older evidence, uncertain cost, shared routes or unresolved issues. Include at most two worthwhile holds. Omit any business with no public work email, source or named contact. Return fewer when needed. Do not pad.
 
-Write a distinct plain-text email to each named person in 70–120 words. Use one grounded detail, explain the business consequence without exaggeration, suggest a concrete change compatible with existing tools and invite a brief introductory conversation. No free audit, generic praise, fake familiarity or promised ROI. Sign Denzel Shato, denzelshato.com and include a polite opt-out. No sending, approval or scheduling fields.
+Optionally add "priority_reason" to at most ONE review item. Only do so for a direct decision-maker route plus a current first-party admission of measurable commercial impact and a clear reason to act now. Explain the specific evidence, urgency and why outside help makes sense in 20–350 characters. Put that item first. Omit the field when none qualify.
 
-Return a single valid UTF-8 JSON file or raw JSON without Markdown. Follow this exact shape, repeating the item up to five times. Replace placeholders and choose one value for each | list. Domain is lowercase without www or path. Use HTTPS for every link. Escape line breaks inside strings. Keep subject on one line. Verify names, URLs and quotes before returning.
+Write a distinct plain-text email to each named person in 70–120 words. Use one grounded detail, explain the business consequence without exaggeration, suggest a concrete change compatible with existing tools and invite a brief introductory conversation. No free audit, generic praise, fake familiarity or promised ROI. Sign Denzel Shato, denzelshato.com and include a polite opt-out containing the word unsubscribe. No sending, approval or scheduling fields.
+
+Create one downloadable UTF-8 JSON file named prospects-YYYY-MM-DD-NN.json using today's date and a unique batch number. If file creation is unavailable, return raw JSON without Markdown. Follow this exact shape, repeating the item up to five times. Replace placeholders and choose one value for each | list. Domain is lowercase without www or path. Use HTTPS for every link. Escape line breaks inside strings. Keep subject on one line. Verify names, URLs and quotes before returning.
 
 {
   "version": "1.0",

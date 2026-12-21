@@ -23,7 +23,17 @@ Open dist/index.html directly for browser-only use. To create a private, preload
 
 ## Workflow
 
-Click any prospect to see the evidence and original source links. A, H and R shortlist, hold and reject. J and K switch prospects. E opens the draft. Shortlisting is a review decision only. Use Cmd/Ctrl+K to search. The research prompt includes imported domains, so check the list before sharing. New batches are checked against saved domains and emails. Historical outreach and opt-outs outside this workspace are not included.
+Click any prospect to see the evidence and original source links. A, H and R shortlist, hold and reject. J and K switch prospects. E opens the draft. Shortlisting is a review decision only. Use Cmd/Ctrl+K to search. The research prompt includes imported domains, so check the list before sharing. New batches are checked against saved domains and emails. Historical outreach outside the available records requires a separate history import.
+
+## Research inbox (local server)
+
+1. Restore a previous standalone snapshot in Preferences before importing new batches if you have existing review edits. Otherwise start with the original research JSON.
+2. Add prior contacts from text or simple CSV containing only email and domain columns. Email entries match exactly ignoring case. Domain entries match the business domain and parent or child domains. Supply both to cover contact changes. Entries are append-only. Matching unsent prospects go on hold and lose approvals. Cancel matching pending jobs first. Use Outbox for opt-outs.
+3. Open Research prompt. The prompt includes known business domains and omits contact email addresses. Give it to your research provider. Download the resulting prospects-*.json. Up to five companies per file. The researcher may name one direct-contact top pick with a reason. This is a recommendation and requires human review.
+4. Choose Find in Downloads or enable filename detection while the page is visible. Only the latest 30 matching names appear. File contents are read on selection. Drag and drop, file selection and pasted JSON work too. No cloud account, inbox access or background research calls are required by ProspectR.
+5. Inspect the selection before importing. The server rechecks workspace domains, addresses and prior entries. With delivery enabled it checks attempted and queued pilot addresses and recorded opt-outs. These checks cannot identify unrelated aliases, missing historical records or unreported replies. Reused batch IDs are blocked. Use a fresh ID for remaining rows from a partial import. Imported rows start in review or hold.
+
+Run the offline suite with .venv/bin/python -m unittest test_research test_delivery test_server from nightjar.
 
 ## Development
 

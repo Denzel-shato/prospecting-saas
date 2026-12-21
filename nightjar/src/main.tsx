@@ -1,3 +1,4 @@
+import { Research } from "./Research";
 import { migrateReview } from "./store";
 import { Outbox } from "./Outbox";
 import { Mail } from "lucide-react";
@@ -63,6 +64,7 @@ const sections = [
   "Batches",
   "Activity",
   "Outbox",
+  "Research inbox",
 ];
 type Overlay =
   | "Import prospects"
@@ -366,6 +368,12 @@ function Details({
           </>
         ) : (
           <>
+            {r.priority_reason && (
+              <>
+                <h4>Researcher’s top pick</h4>
+                {r.priority_reason}
+              </>
+            )}
             <h4>Operational problem</h4>
             {r.problem}
             <blockquote>
@@ -439,7 +447,11 @@ function App({ initial }: { initial: State }) {
   const timer = useRef(0),
     dirty = useRef(false),
     busy = useRef(false);
-  const rows = rowsOf(state),
+  const rows = rowsOf(state).sort(
+      (a, b) =>
+        Number(!!b.priority_reason && b.stage === "review") -
+        Number(!!a.priority_reason && a.stage === "review"),
+    ),
     todo = rows.filter((r) => r.stage === "review"),
     next = todo[0],
     selected = rows.find((x) => x.domain === focus);
@@ -501,10 +513,16 @@ function App({ initial }: { initial: State }) {
   }, []);
   const hour = now.getHours(),
     greeting = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  const exclusions = Array.from(
+    new Set([
+      ...rows.map((r) => r.domain),
+      ...(state.prior || []).filter((v) => !v.includes("@")),
+    ]),
+  );
   const promptText = prompt.replace(
     "[paste list or attach file, otherwise unavailable]",
-    rows.length
-      ? rows.map((r) => r.domain).join(", ") + " (workspace only, partial)"
+    exclusions.length
+      ? exclusions.join(", ") + " (partial local list)"
       : "unavailable",
   );
   function notify(msg: string) {
@@ -741,6 +759,14 @@ function App({ initial }: { initial: State }) {
           <button className="company" onClick={() => open(r)}>
             <Logo row={r} />
             <span>
+              {r.priority_reason && (
+                <span
+                  title="Researcher’s top pick"
+                  style={{ color: "var(--gold)" }}
+                >
+                  ★{" "}
+                </span>
+              )}
               {r.company}
               <small>
                 {{ UK: "United Kingdom", USA: "United States" }[r.country] ||
@@ -774,7 +800,9 @@ function App({ initial }: { initial: State }) {
           {rows.length ? (
             <button onClick={() => nav(1)}>See all prospects</button>
           ) : (
-            <button onClick={() => show("Import prospects")}>
+            <button
+              onClick={() => (connected ? nav(7) : show("Import prospects"))}
+            >
               Import a research batch
             </button>
           )}
@@ -840,6 +868,7 @@ function App({ initial }: { initial: State }) {
             rows.filter((r) => r.stage === "shortlist" && !r.reported).length,
           )}
           <div className="group">Research</div>
+          {connected && navItem(7, FileJson)}
           {navItem(4, Layers3)}
           <button
             title="Research prompt"
@@ -883,7 +912,9 @@ function App({ initial }: { initial: State }) {
           <span>
             Prospect<b>R</b>
           </span>
-          <button onClick={() => show("Import prospects")}>
+          <button
+            onClick={() => (connected ? nav(7) : show("Import prospects"))}
+          >
             <Upload />
           </button>
         </div>
@@ -955,15 +986,22 @@ function App({ initial }: { initial: State }) {
                   state.gmail
                     ? "Approve drafts and manage scheduled delivery"
                     : "Review shortlisted drafts and send manually in Gmail",
+                  "Check new research against past outreach before importing",
                 ][page]
               )}
             </div>
           </div>
           <button
             className="primary import"
-            onClick={() => show("Import prospects")}
+            onClick={() =>
+              page === 7
+                ? show("Research prompt")
+                : connected
+                  ? nav(7)
+                  : show("Import prospects")
+            }
           >
-            <Upload /> Import prospects
+            <Upload /> {page === 7 ? "New research batch" : "Import prospects"}
           </button>
         </header>
         {page === 0 && (
@@ -1032,7 +1070,13 @@ function App({ initial }: { initial: State }) {
                 )}
                 <button
                   className="primary wide"
-                  onClick={() => (next ? open(next) : show("Import prospects"))}
+                  onClick={() =>
+                    next
+                      ? open(next)
+                      : connected
+                        ? nav(7)
+                        : show("Import prospects")
+                  }
                 >
                   {next ? "Review prospect" : "Import prospects"}
                   <ArrowRight />
@@ -1041,13 +1085,20 @@ function App({ initial }: { initial: State }) {
               {activity(3)}
             </div>
           </div>
+        ) : page === 7 ? (
+          <Research
+            key={state.rev}
+            state={state}
+            act={act}
+            prompt={() => show("Research prompt")}
+          />
         ) : page === 6 ? (
           <Outbox
             rows={rows}
             gmail={state.gmail}
             refresh={async () => {
               const fresh = await load();
-              save((old) => fresh.rev >= old.rev ? fresh : old);
+              save((old) => (fresh.rev >= old.rev ? fresh : old));
             }}
             rev={state.rev}
             act={act}
@@ -1124,7 +1175,7 @@ function App({ initial }: { initial: State }) {
             <>
               <h2>Research prompt</h2>
               <p>
-                Includes {rows.length} workspace domains to exclude. Review
+                Includes {exclusions.length} known domains to exclude. Review
                 before sharing with your research provider.
               </p>
               <textarea
@@ -1205,7 +1256,7 @@ function App({ initial }: { initial: State }) {
                 Replay detective intro
               </button>
               <h4>Local data</h4>
-              {connected && state.rev === 0 && (
+              {connected && state.batches.length === 0 && (
                 <label className="drop">
                   Import standalone snapshot
                   <input

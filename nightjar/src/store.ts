@@ -8,6 +8,7 @@ export type Prospect = {
   domain: string;
   country: string;
   problem: string;
+  priority_reason?: string;
   stage: Stage;
   draft: Draft;
   evidence: {
@@ -53,6 +54,7 @@ type Approval = {
 export type Row = Prospect & Approval & { batch: Batch; original: Prospect };
 export type Entry = { label: string; time: string };
 export type State = {
+  prior?: string[];
   gmail?: {
     ownerTest: string | null;
     testDetail: string | null;
@@ -71,6 +73,7 @@ export type State = {
   rev: number;
 };
 export type Action =
+  | { kind: "history"; values: string[] }
   | { kind: "schedule"; items: unknown[]; due: string; confirm: true }
   | { kind: "cancel_delivery"; job: string }
   | { kind: "suppress"; email: string }
@@ -159,6 +162,7 @@ export async function persist(s: State, a: Action): Promise<State> {
     return res.json();
   }
   if (
+    a.kind === "history" ||
     a.kind === "schedule" ||
     a.kind === "restore" ||
     a.kind === "cancel_delivery" ||

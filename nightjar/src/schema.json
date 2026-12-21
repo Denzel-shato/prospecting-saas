@@ -39,6 +39,9 @@
     "items": {
       "type": "array",
       "maxItems": 5,
+      "contains": {"type":"object","required":["priority_reason"]},
+      "minContains": 0,
+      "maxContains": 1,
       "uniqueItems": true,
       "items": {
         "type": "object",
@@ -76,6 +79,7 @@
               "hold"
             ]
           },
+          "priority_reason": {"type":"string","minLength":20,"maxLength":350,"pattern":"\\S"},
           "problem": {
             "type": "string",
             "minLength": 1,
@@ -229,6 +233,7 @@
           }
         },
         "allOf": [
+          {"if":{"required":["priority_reason"]},"then":{"properties":{"stage":{"const":"review"},"contact":{"properties":{"route":{"const":"direct"}}}}}},
           {
             "if": {
               "properties": {

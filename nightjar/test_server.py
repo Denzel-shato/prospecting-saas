@@ -12,7 +12,7 @@ def example(domain="demo.example"):
     def fill(node):
         if node["type"] == "object":
             return {k: fill(v) if "type" in v else v.get("const", v.get("enum", [None])[0])
-                    for k, v in node["properties"].items()}
+                    for k, v in node["properties"].items() if k in node["required"]}
         if node["type"] == "array":
             return [fill(node["items"])]
         return {"date": "2026-01-01", "email": "owner@" + domain,

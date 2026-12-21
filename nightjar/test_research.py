@@ -1,0 +1,108 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+import server
+import delivery
+import research
+from test_server import example
+
+
+class ResearchTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(server,"DB",self.root/"app.db"))
+        self.enterContext(patch.object(research,"DOWNLOADS",self.root))
+        q = delivery.Queue(delivery.GmailConfig("fake","fake",delivery.OWNER,"hello@example.org",
+                                                database_path=self.root/"delivery.db"))
+        q.suppression.path.touch()
+        self.q = self.enterContext(patch.object(server,"QUEUE",q))
+        self.batch = example("alpha.example")
+        self.batch["items"] += example("beta.example")["items"]
+
+    def save(self,kind,**fields):
+        return server.write(dict(rev=server.read()["rev"],action=dict(kind=kind,**fields)))
+
+    def preview(self):
+        return server.preview_intake({"batch":self.batch})["rows"]
+
+    def test_preview_only_and_mixed_import(self):
+        self.save("history",values=["HTTPS://WWW.Alpha.example/contact","alpha.example"])
+        self.assertEqual(self.preview()[0]["reason"],"Prior contact")
+        self.assertFalse(self.preview()[1]["reason"])
+        self.assertEqual(server.read()["batches"],[])
+        with self.assertRaises(HTTPException):
+            self.save("import",batch=self.batch)
+        self.batch["items"].pop(0)
+        state=self.save("import",batch=self.batch)
+        self.assertEqual(len(state["edits"]),1)
+        self.assertEqual(self.q.listing(),[])
+        self.assertEqual(self.preview()[0]["reason"],"Batch ID already used")
+
+    def test_duplicate_route_within_batch(self):
+        self.batch["items"][1]["contact"]["email"]="OWNER@ALPHA.EXAMPLE"
+        self.assertEqual(self.preview()[1]["reason"],"Repeated in file")
+
+    def test_identical_rows_do_not_hide_usable_items(self):
+        self.batch["items"].append(self.batch["items"][0])
+        self.assertEqual([r["reason"] for r in self.preview()],[None,None,"Repeated in file"])
+
+    def test_history_rollback(self):
+        with self.assertRaises(HTTPException):
+            self.save("history",values=["beta.example","not a domain"])
+        self.assertEqual(server.read()["prior"],[])
+
+    def test_post_preview_suppression_and_ledger(self):
+        self.assertFalse(self.preview()[0]["reason"])
+        self.q.suppression.add("owner@alpha.example",reason="opt_out",source="test",recorded_at="today")
+        self.q.ledger.claim("key","pilot","owner@beta.example",delivery.now())
+        self.assertEqual([r["reason"] for r in self.preview()],["Opted out","Already attempted or queued"])
+        with self.assertRaises(HTTPException):
+            self.save("import",batch=self.batch)
+
+    def test_history_after_approval(self):
+        self.save("import",batch=self.batch)
+        self.save("review",domains=["alpha.example"],stage="shortlist")
+        self.save("approve",domains=["alpha.example"])
+        state=self.save("history",values=["OWNER@ALPHA.EXAMPLE"])
+        self.assertEqual(state["edits"]["alpha.example"],{"stage":"hold"})
+        with self.assertRaises(HTTPException):
+            self.save("review",domains=["alpha.example"],stage="shortlist")
+
+    def test_no_action_fields_or_fabricated_approval(self):
+        self.batch["items"][0]["approved"]=True
+        with self.assertRaises(HTTPException):
+            self.preview()
+
+    def test_priority_only_one_and_direct(self):
+        a,b=self.batch["items"]
+        a["priority_reason"]="Concrete first-party evidence, direct contact and urgency."
+        a["stage"]="review"
+        a["contact"]["route"]="direct"
+        self.preview()
+        b.update(priority_reason=a["priority_reason"],stage="review")
+        b["contact"]["route"]="direct"
+        with self.assertRaises(HTTPException):
+            self.preview()
+        del a["priority_reason"]
+        b["stage"]="hold"
+        with self.assertRaises(HTTPException):
+            self.preview()
+
+    def test_downloads_are_scoped(self):
+        (self.root/"prospects-01.json").write_text(json.dumps(self.batch))
+        (self.root/"secret.json").write_text("{}")
+        (self.root/"prospects-02.json").symlink_to(self.root/"secret.json")
+        self.assertEqual(research.downloads(),["prospects-01.json"])
+        self.assertEqual(research.read_download("prospects-01.json"),self.batch)
+        for name in ("../prospects-01.json","secret.json","prospects-02.json"):
+            with self.assertRaises(HTTPException):
+                research.read_download(name)
+
+    def test_missing_ledger_fails_closed(self):
+        self.q.suppression.path.unlink()
+        with self.assertRaises(HTTPException):
+            self.preview()

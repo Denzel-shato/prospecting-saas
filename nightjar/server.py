@@ -1,5 +1,6 @@
 """Single-user ProspectR. Serve only on loopback. Delivery requires explicit startup and per-job confirmation."""
 import delivery
+import research
 import sys
 import json
 import asyncio
@@ -77,7 +78,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS activity(
             rev INTEGER PRIMARY KEY, label TEXT NOT NULL, time TEXT NOT NULL, action TEXT NOT NULL);
     """)
-    db.executescript(delivery.SCHEMA)
+    db.executescript(delivery.SCHEMA + research.SCHEMA)
     return db
 
 
@@ -95,7 +96,7 @@ def snapshot(db):
     for domain,job,due,status,outcome,mid in db.execute("""SELECT m.domain,d.id,d.due,d.status,m.outcome,m.message_id
             FROM dispatch_member m JOIN dispatch d ON d.id=m.job"""):
         edits[domain]["delivery"] = dict(job=job,due=due,status=status,outcome=outcome,messageId=mid)
-    return dict(gmail=delivery.info(QUEUE),rev=log[0][0] if log else 0, edits=edits,
+    return dict(prior=research.saved(db),gmail=delivery.info(QUEUE),rev=log[0][0] if log else 0, edits=edits,
                 batches=[json.loads(b) for b, in db.execute("SELECT original FROM batches ORDER BY rowid DESC")],
                 activity=[dict(label=l,time=t) for _,l,t in log])
 
@@ -105,9 +106,16 @@ def require(ok):
         raise HTTPException(422, "Invalid workspace action")
 
 
-def change(db, action):
+def change(db, action, restoring=False):
     require(isinstance(action, dict))
     kind = action.get("kind")
+    if kind=="history":
+        return research.add_history(db,action.get("values"))
+    if kind=="schedule":
+        require(isinstance(action.get("items"),list))
+        for entry in action["items"]:
+            require(isinstance(entry,dict) and isinstance(entry.get("domain"),str))
+            research.guard(db,QUEUE,entry["domain"])
     if kind in ("schedule","cancel_delivery","suppress"):
         try:
             return delivery.action(db,action,QUEUE)
@@ -115,10 +123,10 @@ def change(db, action):
             raise HTTPException(422,"Check addresses, opt-outs, draft placeholders and Gmail settings.") from None
     if kind == "restore":
         data = action.get("data")
-        require(not db.execute("SELECT 1 FROM activity").fetchone() and isinstance(data,dict))
+        require(not db.execute("SELECT 1 FROM batches").fetchone() and isinstance(data,dict))
         require(isinstance(data.get("batches"),list) and data["batches"] and isinstance(data.get("edits"),dict))
         for batch in reversed(data["batches"]):
-            change(db,dict(kind="import",batch=batch))
+            change(db,dict(kind="import",batch=batch),restoring=True)
         for domain,edit in data["edits"].items():
             require(isinstance(edit,dict) and not edit.get("delivery"))
             if "draft" in edit:
@@ -134,10 +142,16 @@ def change(db, action):
                     require(False)
                 require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
                 db.execute("INSERT INTO outbox VALUES(?,?,?)",(domain,stamp,stamp))
+        if research.saved(db):
+            research.add_history(db,research.saved(db))
         return "Imported standalone workspace · draft approvals reset"
     if kind == "import":
         batch = action.get("batch")
         require(CHECK.is_valid(batch) and batch["items"])
+        if not restoring:
+            preview = research.preview(db,QUEUE,batch,CHECK)
+            for result in preview["rows"]:
+                research.check(not result["reason"],result["domain"]+" · "+str(result["reason"]))
         db.execute("INSERT INTO batches VALUES(?,?)", (batch["batch_id"], json.dumps(batch)))
         for item in batch["items"]:
             require(not item["domain"].startswith("www."))
@@ -152,6 +166,7 @@ def change(db, action):
         for domain in domains:
             delivery.guard(db,domain)
             if kind == "approve":
+                research.guard(db,QUEUE,domain)
                 row = db.execute("""SELECT c.stage,c.draft,b.original FROM companies c
                     JOIN batches b ON b.id=c.batch WHERE c.domain=?""",(domain,)).fetchone()
                 require(row and row[0]=="shortlist")
@@ -169,6 +184,8 @@ def change(db, action):
         for domain in domains:
             require(isinstance(domain,str))
             delivery.guard(db,domain)
+            if stage == "shortlist" and not restoring:
+                research.guard(db,QUEUE,domain)
             if stage != "shortlist":
                 db.execute("DELETE FROM outbox WHERE domain=? AND reported IS NULL",(domain,))
             require(db.execute("UPDATE companies SET stage=? WHERE domain=?", (stage,domain)).rowcount == 1)
@@ -220,6 +237,19 @@ async def update(request: Request):
     except (ValueError,RecursionError):
         raise HTTPException(400) from None
     return await run_in_threadpool(write,data)
+
+
+@app.post("/api/research/downloads")
+def list_downloads():
+    return research.downloads()
+
+
+@app.post("/api/research/preview")
+def preview_intake(data: dict):
+    batch = research.read_download(data["name"]) if "name" in data else data.get("batch")
+    with closing(connect()) as db, db:
+        db.execute("BEGIN")
+        return research.preview(db,QUEUE,batch,CHECK)
 
 
 @app.post("/api/owner-check")
