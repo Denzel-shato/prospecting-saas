@@ -469,7 +469,7 @@ def transcript(report,source_id):
     holds = [x for x in report["holds"] if (source_id==0 or x.get("id")==source_id) and x["status"]=="identity_unresolved"]
     require(len(holds)==1,"Select one unresolved source ID from the saved report.")
     item = holds[0]
-    src = next((p for p in report["pages"] if p["id"]==source_id and p["url"]==item["url"]),None)
+    src = next((p for p in report["pages"] if p["id"]==item["id"] and p["url"]==item["url"]),None)
     require(src and public_url(src["url"]) and item["quote"] in src["text"],"Missing original admission.")
     text = src["text"]
     start = text.index(item["quote"])
