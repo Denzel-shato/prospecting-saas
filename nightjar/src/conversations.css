@@ -1,0 +1,83 @@
+.inbox {
+  margin: 20px 0;
+}
+.inbox .obbar {
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 18px;
+}
+.inbox .eyebrow,
+.inbox a,
+.inbox summary,
+.letter strong {
+  color: var(--gold);
+}
+.inbox p {
+  color: var(--sub);
+  line-height: 1.6;
+}
+.connection {
+  padding: 20px 24px;
+}
+.connection p {
+  margin: 9px 0 0;
+}
+.startThread {
+  text-align: center;
+  padding: clamp(30px, 6vw, 86px) 20px;
+}
+.startThread > svg {
+  height: 38px;
+  width: 38px;
+  color: var(--gold);
+}
+.startThread h2 {
+  margin: 20px 0 10px;
+}
+.startThread p {
+  max-width: 460px;
+  margin: 0 auto 24px;
+}
+.startThread .obline {
+  justify-content: center;
+}
+.inbox .letter,
+.follow {
+  margin: 20px 0;
+  padding: 18px;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.inbox summary {
+  cursor: pointer;
+}
+.letter > div:not(.obline) {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  max-height: 360px;
+  overflow: auto;
+  margin: 14px 0;
+}
+.inbox .obtools input,
+.follow textarea,
+.inbox select {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 10px;
+  border-radius: 8px;
+  color: var(--text);
+}
+.inbox .obtools input,
+.follow textarea {
+  width: 100%;
+}
+.follow textarea {
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+.inbox a svg {
+  width: 14px;
+  height: 14px;
+}

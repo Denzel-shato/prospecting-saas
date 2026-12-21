@@ -1,3 +1,4 @@
+import { Conversations } from "./Conversations";
 import { Research } from "./Research";
 import { migrateReview } from "./store";
 import { Outbox } from "./Outbox";
@@ -5,6 +6,7 @@ import { Mail } from "lucide-react";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  MessagesSquare,
   LayoutGrid,
   Building2,
   Layers3,
@@ -65,6 +67,7 @@ const sections = [
   "Activity",
   "Outbox",
   "Research inbox",
+  "Conversations",
 ];
 type Overlay =
   | "Import prospects"
@@ -431,7 +434,9 @@ function App({ initial }: { initial: State }) {
     setScene(i);
   }
   const [state, save] = useState(initial),
-    [page, go] = useState(0),
+    [page, go] = useState(
+      connected && location.hash === "#conversations" ? 8 : 0,
+    ),
     [overlay, show] = useState<Overlay>(null),
     [focus, select] = useState(""),
     [q, query] = useState(""),
@@ -867,6 +872,7 @@ function App({ initial }: { initial: State }) {
             Mail,
             rows.filter((r) => r.stage === "shortlist" && !r.reported).length,
           )}
+          {connected && navItem(8, MessagesSquare)}
           <div className="group">Research</div>
           {connected && navItem(7, FileJson)}
           {navItem(4, Layers3)}
@@ -987,6 +993,7 @@ function App({ initial }: { initial: State }) {
                     ? "Approve drafts and manage scheduled delivery"
                     : "Review shortlisted drafts and send manually in Gmail",
                   "Check new research against past outreach before importing",
+                  "Track replies, delivery issues and your next conversations",
                 ][page]
               )}
             </div>
@@ -1085,6 +1092,14 @@ function App({ initial }: { initial: State }) {
               {activity(3)}
             </div>
           </div>
+        ) : page === 8 ? (
+          <Conversations
+            revision={state.rev}
+            rows={rows}
+            outbox={() => nav(6)}
+            review={() => nav(2)}
+            act={act}
+          />
         ) : page === 7 ? (
           <Research
             key={state.rev}

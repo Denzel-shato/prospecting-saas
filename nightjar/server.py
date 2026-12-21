@@ -1,6 +1,7 @@
 """Single-user ProspectR. Serve only on loopback. Delivery requires explicit startup and per-job confirmation."""
 import delivery
 import research
+import conversations as mail
 import sys
 import json
 import asyncio
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.concurrency import run_in_threadpool
 from jsonschema import Draft202012Validator, FormatChecker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -35,14 +36,25 @@ async def worker():
             logging.error("Dispatch worker error. Inspect Outbox and the local delivery ledger.")
 
 
+async def reader():
+    while True:
+        try:
+            await run_in_threadpool(mail.sync,connect,QUEUE,mail.token_path(DB))
+        except Exception:
+            logging.error("Mailbox sync unavailable.")
+        await asyncio.sleep(300)
+
+
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(worker()) if QUEUE else None
+    inbox = asyncio.create_task(reader()) if QUEUE else None
     try:
         yield
     finally:
         if task:
             task.cancel()
+            inbox.cancel()
 
 
 app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None)
@@ -78,7 +90,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS activity(
             rev INTEGER PRIMARY KEY, label TEXT NOT NULL, time TEXT NOT NULL, action TEXT NOT NULL);
     """)
-    db.executescript(delivery.SCHEMA + research.SCHEMA)
+    db.executescript(delivery.SCHEMA + research.SCHEMA + mail.SCHEMA)
     return db
 
 
@@ -252,6 +264,37 @@ def preview_intake(data: dict):
         return research.preview(db,QUEUE,batch,CHECK)
 
 
+@app.get("/api/mail")
+def conversations():
+    return mail.view(connect,QUEUE,mail.token_path(DB))
+
+
+@app.post("/api/mail")
+def inbox_action(data: dict):
+    path=mail.token_path(DB)
+    kind=data.get("kind")
+    if kind=="connect":
+        return mail.start(QUEUE)
+    if kind=="disconnect":
+        mail.disconnect(path)
+    elif kind=="sync":
+        mail.sync(connect,QUEUE,path)
+    else:
+        mail.edit(connect,data,QUEUE)
+    return conversations()
+
+
+@app.get("/api/mail/callback")
+def inbox_callback(state: str="", code: str=""):
+    try:
+        mail.authorize(QUEUE,mail.token_path(DB),state,code)
+    except HTTPException as e:
+        return HTMLResponse("<p>"+str(e.detail)+"</p><a href='/#conversations'>Back to ProspectR</a>",400)
+    except Exception:
+        return HTMLResponse("<p>Inbox connection failed. Your sender is unchanged.</p><a href='/#conversations'>Back to ProspectR</a>",400)
+    return RedirectResponse("/#conversations",303)
+
+
 @app.post("/api/owner-check")
 def owner_check(confirmation: dict):
     return delivery.owner_check(QUEUE, confirmation)
@@ -272,4 +315,4 @@ if __name__ == "__main__":
             raise SystemExit(str(e)) from None
     elif sys.argv[1:]:
         raise SystemExit("Use python server.py [--enable-delivery]")
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
