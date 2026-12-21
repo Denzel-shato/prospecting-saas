@@ -230,6 +230,82 @@ def write(data):
         return snapshot(db)
 
 
+
+# Owner-only local configuration. Never place credentials in workspace snapshots.
+SPECTRE_KEY_FILE = Path.home() / ".nightjar" / "spectre-gemini.json"
+
+def spectre_key():
+    try:
+        saved = json.loads(SPECTRE_KEY_FILE.read_text())
+        if isinstance(saved, dict) and isinstance(saved.get("api_key"), str):
+            return saved["api_key"].strip()
+    except (OSError, ValueError, TypeError):
+        pass
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+def spectre_key_status():
+    try:
+        saved = json.loads(SPECTRE_KEY_FILE.read_text())
+        stored = bool(isinstance(saved, dict) and saved.get("api_key"))
+    except (OSError, ValueError, TypeError):
+        stored = False
+    return {"configured": bool(spectre_key()), "saved": stored}
+
+@app.get("/api/spectre/key")
+def get_spectre_key():
+    return spectre_key_status()
+
+@app.post("/api/spectre/key")
+def set_spectre_key(data: dict):
+    import re
+    import tempfile
+    key = data.get("api_key")
+    if not isinstance(key, str) or not re.fullmatch(r"AIza[\\w-]{20,200}", key.strip()):
+        raise HTTPException(422, "Enter a valid Gemini API key.")
+    SPECTRE_KEY_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(SPECTRE_KEY_FILE.parent, 0o700)
+    fd, temporary = tempfile.mkstemp(prefix=".spectre-", dir=SPECTRE_KEY_FILE.parent)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump({"api_key": key.strip()}, output)
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, SPECTRE_KEY_FILE)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return spectre_key_status()
+
+@app.post("/api/spectre/key/remove")
+def remove_spectre_key():
+    SPECTRE_KEY_FILE.unlink(missing_ok=True)
+    return spectre_key_status()
+
+@app.post("/api/spectre/key/test")
+def test_spectre_key():
+    import certifi
+    import ssl
+    from urllib.error import HTTPError
+    from urllib.request import Request as HttpRequest, urlopen
+    key = spectre_key()
+    if not key:
+        raise HTTPException(503, "Save a Gemini API key first.")
+    model = os.getenv("SPECTRE_MODEL", "gemini-2.5-flash")
+    req = HttpRequest(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+        data=b'{"contents":[{"parts":[{"text":"Reply OK"}]}],"generationConfig":{"maxOutputTokens":8}}',
+        headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urlopen(req, timeout=12, context=ssl.create_default_context(cafile=certifi.where())):
+            return {"connected": True}
+    except HTTPError as error:
+        if error.code in (400, 401, 403):
+            raise HTTPException(403, "Gemini rejected the key or model access.") from None
+        if error.code == 429:
+            raise HTTPException(429, "Gemini quota reached.") from None
+        raise HTTPException(502, "Gemini connection failed.") from None
+    except OSError:
+        raise HTTPException(502, "Could not reach Gemini.") from None
+
 @app.post("/api/spectre/live")
 def live_token():
     """Issue one short-lived browser credential, never the server API key."""
@@ -238,7 +314,7 @@ def live_token():
     import ssl
     from urllib.error import HTTPError
     from urllib.request import Request as HttpRequest, urlopen
-    key = os.getenv("GEMINI_API_KEY", "").strip()
+    key = spectre_key()
     model = os.getenv("SPECTRE_LIVE_MODEL", "gemini-live-1")
     if not key:
         raise HTTPException(503, "Restart the Live launcher and enter your Gemini key.")
@@ -269,7 +345,7 @@ def spectre(data: dict):
     import certifi, ssl
     from urllib.request import Request as HttpRequest, urlopen
     import re
-    key = os.getenv("GEMINI_API_KEY")
+    key = spectre_key()
     model = os.getenv("SPECTRE_MODEL", "")
     if not key or not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
         raise HTTPException(503, "Configure Gemini first.")
