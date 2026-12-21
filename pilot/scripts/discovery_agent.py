@@ -104,6 +104,9 @@ class Researcher(Trial):
         try:
             return super().call(provider,body)
         except ResearchUnavailable as exc:
+            if getattr(self,"resolution_step",None) and self.count("gemini")>=self.ceiling-2:
+                raise ResearchUnavailable(f"{self.resolution_step} interrupted. {exc} "
+                                          "Automatic retry disabled to preserve the remaining budget.") from None
             # Suppress shared automatic retries when they would spend the review slot.
             if getattr(self,"reserve_review",False) and self.count("gemini")>=self.ceiling-1:
                 raise ResearchUnavailable(f"Saved progress. {exc} Automatic retry disabled.") from None
@@ -477,6 +480,29 @@ def transcript(report,source_id):
                 opening=text[:5000],context=text[max(0,start-2200):start+2300],ending=text[-900:])
 
 
+def labelled_speaker(source):
+    """Check the same line as the admission, never a distant roster or timestamp."""
+    prefix, found, _ = source["context"].partition(source["quote"])
+    if not found:
+        return None
+    line = prefix.rsplit("\n",1)[-1] + source["quote"]
+    match = re.match(r"^\s*(?:\[?\d{1,2}:\d\d(?::\d\d)?\]?\s*)?"
+                     r"([^\W\d_][\w.’'-]*(?:[ \t]+[^\W\d_][\w.’'-]*){1,5})"
+                     r"[ \t]*[:–—-][ \t]*",line)
+    return match.group(1) if match else None
+
+
+def resolution_ready(source,state,available):
+    speaker = labelled_speaker(source)
+    if not speaker:
+        return "Held for attribution. No full speaker label on the admission. No API calls needed."
+    if state.get("trace") and state["trace"].get("speaker")!=speaker:
+        return "Held for attribution. Saved speaker differs from the labelled admission."
+    if available==1 and not (state.get("trace") or state.get("seeds")):
+        return "Last attempt reserved for evidence review. No company page saved."
+    return None
+
+
 def resolution_verdict(source,speaker,pages,decision,today):
     from datetime import date
     def cited(key):
@@ -493,7 +519,7 @@ def resolution_verdict(source,speaker,pages,decision,today):
             and isinstance(name,str) and len(name.strip())>=3 and name in excerpt and speaker in excerpt):
         return result
     result.update(affiliation=dict(company=name,url=bio["url"],quote=excerpt))
-    if (isinstance(turn,str) and turn in source["context"] and source["quote"] in turn
+    if (speaker==labelled_speaker(source) and isinstance(turn,str) and turn in source["context"] and source["quote"] in turn
             and re.match(r"^"+re.escape(speaker)+r"\s*[:–—-]\s*",turn)
             and not re.search(r"\n\s*(?:\[\d|[^\n:]{1,70}:)",turn)):
         result.update(status="current_status_unverified",attribution=turn,speaker_confirmed=True)
@@ -533,12 +559,19 @@ def resolve(model,fetcher,source,checkpoint,state,excluded,today):
     from vm1.problem_first import page
     model.ceiling = min(state["start"]+3,MAX_MODEL)
     model.reserve_review = True
+    reason = resolution_ready(source,state,model.ceiling-model.count("gemini"))
+    require(not reason,reason)
     if "trace" not in state:
-        state["trace"] = ask(model,BACKUP,TRACE,TRACE_TASK,source=source)
+        label = labelled_speaker(source)
+        if state["seeds"]:
+            state["trace"] = dict(speaker=label,mention=label,sites=[])
+        else:
+            model.resolution_step = "Speaker lookup"
+            state["trace"] = ask(model,BACKUP,TRACE,TRACE_TASK,source=source,label=label)
         save(checkpoint,state)
     trace = state["trace"]
     speaker,mention = trace.get("speaker"),trace.get("mention")
-    require(isinstance(speaker,str) and len(speaker.split())>=2 and isinstance(mention,str)
+    require(speaker==labelled_speaker(source) and isinstance(speaker,str) and len(speaker.split())>=2 and isinstance(mention,str)
             and speaker in mention and any(mention in source[k] for k in ("opening","context","ending")),
             "No grounded speaker hypothesis. Original finding remains on hold.")
     pages,links = state["pages"],state["links"]
@@ -567,6 +600,7 @@ def resolve(model,fetcher,source,checkpoint,state,excluded,today):
         options = [u for u in links if u not in state["attempted"]][:90]
         picks = []
         if options and model.ceiling-model.count("gemini")>=2 and len(state["attempted"])<6:
+            model.resolution_step = "Page selection"
             reply = ask(model,BACKUP,FIND_PROOF,
                 "Pick up to three link IDs for the person's biography and newer operations, "
                 "integration, or implementation updates. Seek evidence of resolution.",
@@ -580,6 +614,7 @@ def resolve(model,fetcher,source,checkpoint,state,excluded,today):
     for url in state["follow"]:
         read(url)
     if pages:
+        model.resolution_step = "Evidence review"
         decision = ask(model,BACKUP,DECISION,DECIDE,speaker=speaker,source=source,pages=pages)
     else:
         decision = dict(reason="No accessible official evidence.")
@@ -604,6 +639,10 @@ def resolve_cli(args,phase,path,model,excluded):
         print(json.dumps(state["result"],indent=2))
         return
     available = min(MAX_MODEL,state["start"]+3)-model.count("gemini")
+    reason = resolution_ready(source,state,available)
+    if reason:
+        print(reason)
+        return
     require(available>0 and model.count("gemini")>=state["start"],"Check resolution attempt limit or ledger.")
     print("Up to",available,"Gemini attempts, six public pages, zero Exa searches.")
     if not args.live:
