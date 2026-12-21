@@ -7,7 +7,7 @@ import os
 import sys
 import re
 
-from scripts.field_trial import BACKUP, ask, require
+from scripts.field_trial import BACKUP, ask, require, digest
 from scripts.gemini_exa import ROOT, Trial, MAX_EXA, MAX_MODEL, PRICE, S, I, obj, array, save
 from vm1.ai_research import ResearchUnavailable, public_url
 from vm1.canon import canonical_domain
@@ -84,6 +84,11 @@ class Researcher(Trial):
         self.send = measured
         try:
             return super().call(provider,body)
+        except ResearchUnavailable as exc:
+            # Suppress shared automatic retries when they would spend the review slot.
+            if getattr(self,"reserve_review",False) and self.count("gemini")>=self.ceiling-1:
+                raise ResearchUnavailable(f"Saved progress. {exc} Automatic retry disabled.") from None
+            raise
         finally:
             self.send = send
 
@@ -184,11 +189,33 @@ def run(model,exa,path,r):
             exa.collect(r["pending"],r["pages"])
             r["pending"] = None
             save(path,r)
-        if r.get("review"):
+        if r.get("review") or (available()==1 and r["proposals"]):
+            model.reserve_review = False
             challenge(model,r)
             r["done"] = True
             save(path,r)
             break
+        # One remaining attempt after an outage can extract evidence for a human.
+        # It cannot supply a separate challenge, so never promote those results.
+        if available()==1 and r["pages"]:
+            model.reserve_review = True
+            cards = cards_for(r)
+            for card,page in zip(cards,r["pages"]):
+                if page["id"] not in r["expand"]:
+                    card["text"] = page["text"][:1800]
+                card["more"] = False
+            reply = ask(model,BACKUP,SCHEMA,BRIEF+" Finish now using cached sources only.",
+                        turns_left=1,searches_left=0,queries=r["queries"],sources=cards)
+            require(reply.get("action")=="finish" and isinstance(reply.get("finds"),list),
+                    "Invalid recovery response. Inspect saved sources offline.")
+            errors = record(r,reply["finds"],exa.excluded|exa.reviewed,cards)
+            r["holds"].extend(dict(item,status="needs_evidence_review") for item in r["proposals"])
+            r["history"].append(dict(action="recover",errors=errors))
+            r["stop_reason"] = "Single-pass extraction only. No separate evidence review."
+            r["done"] = True
+            save(path,r)
+            break
+        model.reserve_review = bool(r["pages"])
         turns = min(CAP-len(r["history"]),available()-1)
         require(turns>0,"No discovery turns left.")
         left = min(r["limit"]-len(r["queries"]),MAX_EXA-exa.count("exa")) if turns>1 else 0
@@ -276,9 +303,38 @@ def metrics(r):
                 tokens_per_accepted=tokens/accepted if complete and accepted and tokens is not None else None)
 
 
+def inspect_saved(root,path):
+    """Read only exact Exa cache entries and checkpoint source fields. No clients or keys."""
+    require(path.is_file(),"No saved discovery run.")
+    r = json.loads(path.read_text())
+    pages = {p["url"]:p for p in r["pages"]}
+    searches = []
+    for query in r["queries"]:
+        body = dict(query=query.strip(),type="lite",numResults=10,contents=dict(text=True,highlights=True))
+        target = root/("exa-"+digest(body)+".json")
+        hits = json.loads(target.read_text())["results"] if target.is_file() else []
+        urls = []
+        for hit in hits:
+            if not isinstance(hit,dict) or not public_url(hit.get("url")):
+                continue
+            urls.append(hit["url"])
+            pages.setdefault(hit["url"],hit)
+        searches.append(dict(query=query,cache_present=target.is_file(),urls=urls))
+    included = {p["url"] for p in r["pages"]}
+    sources = [dict(url=url,title=p.get("title"),text=(p.get("text") or "")[:60000],
+                    highlights=p.get("highlights"),retained_in_checkpoint=url in included)
+               for url,p in pages.items()]
+    dest = path.with_name("sources-"+path.name)
+    save(dest,dict(searches=searches,sources=sources))
+    print(len(searches),"saved queries,",len(included),"agent sources,",len(sources),"total source URLs")
+    print("Offline source report",dest.resolve())
+    return dest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inspect",action="store_true",help="Export cached source evidence offline")
     mode.add_argument("--live",action="store_true")
     mode.add_argument("--review",action="store_true",help="Record manual decisions offline")
     parser.add_argument("--run",default="pilot",help="Separate checkpoint for a new research brief")
@@ -288,6 +344,9 @@ def main():
     phase = ROOT/"phase2"
     require(re.fullmatch("[a-zA-Z0-9_-]{1,40}",args.run),"Invalid run name")
     path = phase/f"discovery-agent-v2-{args.run}.json"
+    if args.inspect:
+        inspect_saved(ROOT,path)
+        return
     require(all(p.is_file() for p in [ROOT/"usage.json",phase/"usage.json",ROOT/"report.json"]),
             "Use the existing pilot directory with intact ledgers.")
     with (ROOT/"lock").open("a") as lock:
@@ -328,6 +387,10 @@ def main():
         if not args.live:
             print("No completed run to review." if args.review else "Preview only. No requests made.")
             return
+        require(available>1 or (available==1 and (r["pages"] or r.get("review")) and not r.get("pending")),
+                "Insufficient attempts. Use --inspect offline.")
+        if available==1 and not r.get("review") and not r.get("proposals"):
+            print("One extraction attempt only. Findings will be held for manual review.")
         require(r["limit"]>0 and available>0 and remaining>=0 and not exa.usage()["unresolved_exa"],"Check remaining budget.")
         require(model.count("gemini")>=r["start"] and exa.count("exa")>=r["initial_exa"],"Ledger changed.")
         require(sys.stdin.isatty(),"Use an interactive Terminal.")
@@ -354,6 +417,9 @@ def main():
             r["metrics"] = metrics(r)
             save(path,r)
         print(r["metrics"],"Report",path)
+        for item in r["holds"]:
+            if item["status"]=="needs_evidence_review":
+                print("Unreviewed",json.dumps(item,ensure_ascii=True))
         for item in r["candidates"]:
             print(json.dumps(item,ensure_ascii=True))
 
