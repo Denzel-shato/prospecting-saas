@@ -1,3 +1,4 @@
+import { startLive } from "./live";
 import { useRef, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -53,16 +54,18 @@ type Props = {
   navigate: (page: number, row?: Row) => boolean;
 };
 export function Spectre(props: Props) {
+  const call = useRef<ReturnType<typeof startLive> | null>(null);
+  const wave = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
   const [mini, fold] = useState(false),
-    [typing, type] = useState(!Recognizer),
+    [typing, type] = useState(!connected && !Recognizer),
     [input, set] = useState(""),
     [mode, status] = useState("Ready"),
     [error, warn] = useState(""),
     [live, active] = useState(false),
     [sound, audio] = useState(true),
-    [ai, enable] = useState(false);
+    [ai, enable] = useState(connected);
   const [log, record] = useState<{ q: string; a: Answer }[]>([]);
   const history = useRef<HTMLDivElement>(null),
     listener = useRef<Listener | null>(null),
@@ -70,7 +73,7 @@ export function Spectre(props: Props) {
     serial = useRef(0),
     timer = useRef(0),
     muted = useRef(false),
-    cloud = useRef(false),
+    cloud = useRef(connected),
     request = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -84,6 +87,9 @@ export function Spectre(props: Props) {
     if (h) h.scrollTop = h.scrollHeight;
   }, [log, mini, props.host]);
   function cancel() {
+    call.current?.close();
+    call.current = null;
+    wave.current?.style.removeProperty("--mic");
     serial.current++;
     clearTimeout(timer.current);
     request.current?.abort();
@@ -98,7 +104,85 @@ export function Spectre(props: Props) {
     cancel();
     status("Ready");
   }
+  useEffect(() => {
+    const leave = () => stop();
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
   function listen() {
+    if (connected && cloud.current) {
+      cancel();
+      warn("");
+      active(true);
+      type(false);
+      const id = serial.current;
+      try {
+        call.current = startLive(
+          {
+            status,
+            failed: (msg) => {
+              stop();
+              warn(msg);
+            },
+            level: (value) =>
+              wave.current?.style.setProperty(
+                "--mic",
+                String(0.12 + value * 1.8),
+              ),
+            turn: (q, text) =>
+              record((old) => [
+                ...old.slice(-11),
+                { q: q || "Spectre", a: { text: text || "Interrupted" } },
+              ]),
+            lookup: async (query) => {
+              if (/draft|body|read.*(mail|reply)|message content/i.test(query))
+                return { error: "Use local mode for message text." };
+              let box: Mailbox | undefined;
+              if (
+                /brief|repl|follow|inbox|mail|conversation|respond/i.test(query)
+              ) {
+                try {
+                  const res = await fetch("/api/mail", {
+                    signal: AbortSignal.timeout(2400),
+                  });
+                  if (res.ok) {
+                    box = (await res.json()) as Mailbox;
+                    for (const thread of box.conversations)
+                      for (const reply of thread.replies)
+                        reply.body = "Message text private";
+                  }
+                } catch {}
+              }
+              if (id !== serial.current) return { error: "Session ended" };
+              const { rows, state, current, page, navigate } = latest.current;
+              const a = brief(query, rows, state, current, page, true, box);
+              if (
+                (a.row || a.page !== undefined) &&
+                !navigate(a.page ?? 1, a.row)
+              )
+                return { error: "Close or save the current edit first" };
+              const r = a.row;
+              return {
+                result: a.text.slice(0, 1800),
+                matches: a.choices?.map((r) => r.company),
+                selected: r && {
+                  company: r.company,
+                  stage: r.stage,
+                  problem: r.problem,
+                  evidence: r.evidence,
+                  opportunity: r.opportunity,
+                },
+              };
+            },
+          },
+          muted.current,
+        );
+      } catch {
+        stop();
+        warn("Live audio unavailable. Open ProspectR in Chrome.");
+      }
+      return;
+    }
     if (!Recognizer) {
       type(true);
       return;
@@ -146,6 +230,10 @@ export function Spectre(props: Props) {
     }
   }
   async function ask(q: string, exact?: Row) {
+    if (call.current) {
+      call.current.text(q);
+      return;
+    }
     q = q.trim();
     if (!q) return;
     cancel();
@@ -278,7 +366,7 @@ export function Spectre(props: Props) {
       </div>
       <div className="sp-stage" data-state={mode}>
         <Detective mode={mode} still={!props.motion} />
-        <div className="sp-wave">
+        <div ref={wave} className={"sp-wave" + (live && ai ? " sp-meter" : "")}>
           {Array.from({ length: 23 }, (_, i) => (
             <i
               key={i}
@@ -301,7 +389,11 @@ export function Spectre(props: Props) {
               ]
             : ["Brief me", "Who should I review first?", "Open Outbox"]
           ).map((x) => (
-            <button key={x} onClick={() => ask(x)}>
+            <button
+              key={x}
+              disabled={mode === "Connecting"}
+              onClick={() => ask(x)}
+            >
               {x}
             </button>
           ))}
@@ -358,21 +450,32 @@ export function Spectre(props: Props) {
           onClick={() => {
             muted.current = sound;
             audio(!sound);
-            if (mode === "Speaking") listen();
+            if (call.current) call.current.mute(sound);
+            else if (mode === "Speaking") listen();
           }}
         >
           {sound ? <Volume2 /> : <VolumeX />}
         </button>
         <button
-          disabled={!Recognizer}
+          disabled={!Recognizer && !ai}
           title={
-            mode === "Speaking"
-              ? "Interrupt"
-              : live
-                ? "Pause listening"
-                : "Start voice"
+            live && ai
+              ? "Stop Gemini Live"
+              : mode === "Speaking"
+                ? "Interrupt"
+                : live
+                  ? "Pause listening"
+                  : "Start voice"
           }
-          onClick={mode === "Speaking" ? listen : live ? stop : listen}
+          onClick={
+            live && ai
+              ? stop
+              : mode === "Speaking"
+                ? listen
+                : live
+                  ? stop
+                  : listen
+          }
         >
           {live && mode !== "Speaking" ? <MicOff /> : <Mic />}
         </button>
@@ -381,13 +484,19 @@ export function Spectre(props: Props) {
         </button>
       </div>
       <div className="sp-note">
-        {mode === "Speaking"
-          ? "Tap mic to interrupt"
-          : live
-            ? "Say “stop listening” to pause"
-            : Recognizer
-              ? "Tap mic to talk · Browser may process audio online"
-              : "Voice input unavailable · Use text"}
+        {ai
+          ? live
+            ? "Mic on · Speak to interrupt · Tap mic to stop"
+            : typing
+              ? "Gemini analysis · Local commands"
+              : "Tap mic to start Gemini Live"
+          : mode === "Speaking"
+            ? "Tap mic to interrupt"
+            : live
+              ? "Say “stop listening” to pause"
+              : Recognizer
+                ? "Tap mic to talk · Browser may process audio online"
+                : "Voice input unavailable · Use text"}
       </div>
       {connected && (
         <label className="sp-note">
@@ -395,11 +504,15 @@ export function Spectre(props: Props) {
             type="checkbox"
             checked={ai}
             onChange={(e) => {
+              stop();
+              warn("");
               cloud.current = e.target.checked;
               enable(cloud.current);
             }}
           />{" "}
-          Share question + research with Gemini for analysis
+          {typing
+            ? "Share questions and research with Gemini"
+            : "Gemini Live · Share audio and requested records"}
         </label>
       )}
     </div>

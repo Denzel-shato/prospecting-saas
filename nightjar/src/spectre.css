@@ -210,3 +210,8 @@
     animation: none !important;
   }
 }
+.sp-stage .sp-wave.sp-meter i {
+  animation: none;
+  transform: scaleY(var(--mic, 0.12));
+  transition: transform 65ms linear;
+}

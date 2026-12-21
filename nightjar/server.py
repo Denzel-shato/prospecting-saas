@@ -230,9 +230,43 @@ def write(data):
         return snapshot(db)
 
 
+@app.post("/api/spectre/live")
+def live_token():
+    """Issue one short-lived browser credential, never the server API key."""
+    import certifi
+    import re
+    import ssl
+    from urllib.error import HTTPError
+    from urllib.request import Request as HttpRequest, urlopen
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("SPECTRE_LIVE_MODEL", "gemini-live-1")
+    if not key:
+        raise HTTPException(503, "Restart the Live launcher and enter your Gemini key.")
+    if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
+        raise HTTPException(400, "Check SPECTRE_LIVE_MODEL.")
+    req = HttpRequest("https://generativelanguage.googleapis.com/v1beta/auth_tokens",
+                      data=b'{"uses":1}',
+                      headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urlopen(req, timeout=10, context=ssl.create_default_context(cafile=certifi.where())) as result:
+            token = json.load(result)["name"]
+            if not isinstance(token, str) or not token.startswith("auth_tokens/"):
+                raise ValueError()
+            return {"token": token, "model": model}
+    except HTTPError as error:
+        if error.code in (400, 401, 403):
+            raise HTTPException(403, "Gemini refused access. Check your API key and project permissions.") from None
+        if error.code == 429:
+            raise HTTPException(429, "Gemini quota reached. Try again later.") from None
+        raise HTTPException(502, "Gemini token service unavailable.") from None
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(502, "Could not reach Gemini. Check your connection.") from None
+
+
 @app.post("/api/spectre")
 def spectre(data: dict):
     """Opt-in analysis only. No tools, mailbox messages, credentials or draft contents."""
+    import certifi, ssl
     from urllib.request import Request as HttpRequest, urlopen
     import re
     key = os.getenv("GEMINI_API_KEY")
@@ -266,7 +300,7 @@ def spectre(data: dict):
                       ":generateContent", data=json.dumps(prompt).encode(),
                       headers={"Content-Type": "application/json", "x-goog-api-key": key})
     try:
-        with urlopen(req, timeout=13) as result:
+        with urlopen(req, timeout=13, context=ssl.create_default_context(cafile=certifi.where())) as result:
             answer = json.load(result)["candidates"][0]["content"]["parts"][-1]["text"]
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError()

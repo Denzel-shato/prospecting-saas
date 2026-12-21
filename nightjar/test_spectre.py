@@ -33,3 +33,30 @@ class Spectre(unittest.TestCase):
             self.assertNotIn(private, data)
         payload = json.loads(json.loads(data)["contents"][0]["parts"][0]["text"])
         self.assertIn("opportunity", payload["context"]["selected"])
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "server-only"})
+    @patch("urllib.request.urlopen")
+    def test_live_one_use(self, send):
+        send.return_value = io.BytesIO(b'{"name":"auth_tokens/temporary"}')
+        data = server.live_token()
+        self.assertEqual(data["token"], "auth_tokens/temporary")
+        self.assertNotIn("server-only", str(data))
+        req = send.call_args.args[0]
+        self.assertEqual(json.loads(req.data), {"uses": 1})
+        self.assertNotIn("server-only", req.full_url)
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": ""})
+    @patch("urllib.request.urlopen")
+    def test_live_missing_key(self, send):
+        with self.assertRaises(HTTPException):
+            server.live_token()
+        send.assert_not_called()
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "server-only"})
+    @patch("urllib.request.urlopen")
+    def test_live_quota(self, send):
+        from urllib.error import HTTPError
+        send.side_effect = HTTPError("test", 429, "quota", {}, None)
+        with self.assertRaises(HTTPException) as exc:
+            server.live_token()
+        self.assertEqual(exc.exception.status_code, 429)
