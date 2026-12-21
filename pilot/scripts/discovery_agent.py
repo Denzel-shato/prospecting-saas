@@ -726,6 +726,8 @@ def resolve_cli(args,phase,path,model,excluded):
 # Isolated discovery run: no verification votes, contact lookup or delivery.
 SEARCH_CAP = 4
 ATTEMPT_CAP = 8
+# Evaluations hold one attempt to review each search and one more in case that call fails.
+EVALUATION_REVIEW_SLOTS = 2
 GOAL = """Rank first: recent communications that an operating business published about its
 own work, reporting something that keeps going wrong there and what it cost. Rank low:
 software or service sellers, advice and trend articles, surveys, directories, job listings,
@@ -797,7 +799,7 @@ class DiscoverySearch(Sources):
             request["startPublishedDate"] = self.since
         if self.filters:
             request["excludeDomains"] = self.filters
-        if self.count("exa")>=SEARCH_CAP:
+        if self.count("exa")>=getattr(self,"cap",SEARCH_CAP):
             self.cache_only_exa = True
         return super().call(provider,request)
 
@@ -879,7 +881,16 @@ def search_results(r):
     return rows
 
 
+def discovery_caps(r):
+    """Searches, Gemini turns, and attempts that must remain after planning a search."""
+    own = r.get("budget")
+    return ((own["exa"],own["gemini"],EVALUATION_REVIEW_SLOTS) if own
+            else (SEARCH_CAP,ATTEMPT_CAP,1))
+
+
 def discovery_ceiling(r):
+    if r.get("budget"):
+        return r["start"]+r["budget"]["gemini"]
     original = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)
     return min(original+5, MAX_MODEL, r.get("recovery_limit",original))
 
@@ -889,8 +900,10 @@ def discover(model,exa,path,r):
     director = MODEL if r.get("recovery_limit") else BACKUP
     model.reserve_review = True
     r.setdefault("leads",[])
+    search_cap,turn_cap,reserve = discovery_caps(r)
+    exa.cap = search_cap
     while not r["done"]:
-        left = min(model.ceiling-model.count("gemini"),ATTEMPT_CAP-len(r["history"]))
+        left = min(model.ceiling-model.count("gemini"),turn_cap-len(r["history"]))
         require(left>0,"Discovery request cap reached. Inspect the saved run.")
         if r.get("pending"):
             step = r["pending"]
@@ -905,7 +918,7 @@ def discover(model,exa,path,r):
             r["pending"] = None
             save(path,r)
         cards = discovery_cards(r)
-        budget = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"])) if left>1 else 0
+        budget = min(search_cap-exa.count("exa"),search_cap-len(r["searches"])) if left>reserve else 0
         pivot = budget>0 and not r["candidates"] and not cards
         # Saved leads stay investigable when nothing is on screen, for example after a resume.
         open_leads = left>1 and bool(r["leads"] or r["holds"])
@@ -959,22 +972,22 @@ def discover(model,exa,path,r):
         r["batch"],r["read"] = [],{}
         action = reply.get("action")
         remaining = model.ceiling-model.count("gemini")
-        if remaining<=0 or len(r["history"])>=ATTEMPT_CAP-1:
+        if remaining<=0 or len(r["history"])>=turn_cap-1:
             r["done"] = True
             r["stop_reason"] = "Discovery turn limit reached"
-        elif action=="finish" and not r["candidates"] and budget and remaining>=2:
+        elif action=="finish" and not r["candidates"] and budget and remaining>=max(2,reserve):
             errors.append("No supported candidates. Choose a different search based on the failed batch.")
         elif action=="finish":
             r["done"] = True
             r["stop_reason"] = "Model finished" if r["candidates"] else "No further search and review pair available"
         elif action=="search":
             q,goal = reply.get("query"),reply.get("objective")
-            if (budget<=0 or not all(isinstance(x,str) and 3<=len(x.strip())<=limit and
+            # Recheck after the call: a retry may have spent the review capacity.
+            if (budget<=0 or remaining<reserve or not all(isinstance(x,str) and 3<=len(x.strip())<=limit and
                     "@" not in x and not any(ord(c)<32 for c in x) for x,limit in [(q,280),(goal,600)])
                     or normalized(q) in {normalized(x) for x in r["queries"]+r["past_queries"]}):
                 errors.append("Search duplicate, invalid or unavailable")
-            elif remaining>=3 and IMAGINED.search(q):
-                # Only enforced while there is room to retry, search and still review.
+            elif IMAGINED.search(q):
                 errors.append("Query imitates an imagined sentence. Describe the documents wanted.")
             else:
                 filters = sorted({public_url(r["pages"][i-1]["url"]) for i in r["discarded"]}
@@ -1024,26 +1037,66 @@ def discover(model,exa,path,r):
     return r
 
 
+def requested_budget(args):
+    searches,attempts = args.max_searches,args.max_attempts
+    require(searches is not None and attempts is not None,
+            "A new evaluation needs --max-searches and --max-attempts.")
+    require(1<=searches<=MAX_EXA,f"--max-searches must be 1 to {MAX_EXA}.")
+    least = EVALUATION_REVIEW_SLOTS*searches+1
+    require(least<=attempts<=MAX_MODEL,
+            f"--max-attempts must be {least} to {MAX_MODEL} to review {searches} searches.")
+    return dict(exa=searches,gemini=attempts)
+
+
+def earlier_discovery(phase,path,exa):
+    """Read, never write, earlier discovery reports so a new evaluation does not repeat them."""
+    queries = []
+    for file in [phase/"autonomous/report.json"]+sorted(phase.glob("evaluations/*/report.json")):
+        if file==path or not file.is_file():
+            continue
+        old = json.loads(file.read_text())
+        queries.extend(old.get("queries",[]))
+        exa.reviewed.update(x["domain"] for x in old["candidates"]+old.get("holds",[])
+                            if x.get("domain"))
+        exa.reviewed.update(old.get("excluded_domains",[]))
+    return queries
+
+
 def discovery_cli(args,phase,prior,legacy):
-    # One new, explicitly authorized free-credit trial. No resets via --run.
-    folder = phase/"autonomous"
+    # The original trial, or a named evaluation with its own budgets, ledgers and caches.
+    name = args.evaluation
+    folder = phase/"evaluations"/name if name else phase/"autonomous"
+    model_folder = folder/"model" if name else phase
     path = folder/"report.json"
     if args.review:
         require(path.is_file(),"No discovery report yet.")
-    folder.mkdir(exist_ok=True)
+    if not name:
+        folder.mkdir(exist_ok=True)
     exa = DiscoverySearch(folder,"","",excluded=legacy.excluded)
-    model = Researcher(phase,"","")
-    # Account only for this trial's attempts, still respecting the shared phase limit.
+    model = Researcher(model_folder,"","")
+    # The original trial respects the shared phase limit. Evaluations count only their own ledger.
     if path.exists():
         r = json.loads(path.read_text())
         require((folder/"usage.json").exists() or not r["searches"],"Missing search ledger")
+        if name:
+            require(model.logfile.exists() or not r["history"],"Missing Gemini ledger")
+            saved = r["budget"]
+            require(args.max_searches in (None,saved["exa"]) and args.max_attempts in (None,saved["gemini"]),
+                    "Budgets are fixed per evaluation. Use a new --evaluation name.")
     else:
-        require(not exa.log,"Missing discovery checkpoint. Existing charges preserved.")
+        require(not exa.log and not (name and model.log),
+                "Missing discovery checkpoint. Existing charges preserved.")
         require(not args.review,"No saved discovery run.")
+        budget = requested_budget(args) if name else None
         _,queries = memory(phase,path,prior,exa)
+        if name:
+            queries += earlier_discovery(phase,path,exa)
         r = dict(pages=[],history=[],searches=[],queries=[],past_queries=queries,proposals=[],
                  holds=[],candidates=[],batch=[],read={},visited=[],discarded=[],done=False,
-                 start=model.count("gemini"),excluded_domains=sorted(exa.reviewed))
+                 start=0 if name else model.count("gemini"),excluded_domains=sorted(exa.reviewed))
+        if budget:
+            r["budget"] = budget
+    search_cap,turn_cap,reserve = discovery_caps(r)
     exa.reviewed.update(r["excluded_domains"])
     if args.review:
         for p in r["candidates"]:
@@ -1055,19 +1108,21 @@ def discovery_cli(args,phase,prior,legacy):
                     r["metrics"] = metrics(r)
                     save(path,r)
     print("Discovery",metrics(r),path)
-    left = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"]))
+    if name:
+        print("Evaluation",name,"budget",search_cap,"searches,",turn_cap,"Gemini attempts")
+    left = min(search_cap-exa.count("exa"),search_cap-len(r["searches"]))
     used = model.count("gemini")
     remaining = discovery_ceiling(r)-used
     # A failed planning request may strand the last call. Offer one fixed extension,
     # never reset the per-phase ledger or the successful-turn and search limits.
-    offer = (not r.get("recovery_limit") and not r["candidates"] and left>0
+    offer = (not name and not r.get("recovery_limit") and not r["candidates"] and left>0
              and not (r.get("pending") or r["batch"] or r["read"])
              and len(r["history"])<=ATTEMPT_CAP-2 and 0<=remaining<2
              and used-r["start"]>len(r["history"]) and MAX_MODEL-used>=2)
     if offer:
         remaining = min(MAX_MODEL, r["start"]+ATTEMPT_CAP+5)-used
-    reopen = (r["done"] and not r["candidates"] and left>0 and remaining>=2
-              and len(r["history"])<=ATTEMPT_CAP-2 and not r.get("pending"))
+    reopen = (r["done"] and not r["candidates"] and left>0 and remaining>=reserve+1
+              and len(r["history"])<=turn_cap-2 and not r.get("pending"))
     if r["done"] and not args.review:
         if r["history"]:
             print("Last decision",json.dumps(r["history"][-1],ensure_ascii=True))
@@ -1077,10 +1132,12 @@ def discovery_cli(args,phase,prior,legacy):
             print(json.dumps(p,ensure_ascii=True))
     if not args.live or (r["done"] and not reopen):
         return
-    require(not legacy.usage()["unresolved_exa"] and not exa.usage()["unresolved_exa"]
-            and not any(x.get("stop") for x in legacy.log+exa.log),"Check prior search charges.")
+    others = [DiscoverySearch(f.parent,"","") for f in
+              [phase/"autonomous/usage.json"]+sorted(phase.glob("evaluations/*/usage.json")) if f.is_file()]
+    require(not any(c.usage()["unresolved_exa"] or any(x.get("stop") for x in c.log)
+                    for c in [legacy,exa]+others),"Check prior search charges.")
     require(remaining>0 and left>=0 and model.count("gemini")>=r["start"],"Attempt budget exhausted.")
-    if not (r["batch"] or r["read"] or r.get("pending")) and not r["candidates"] and (remaining<2 or left<1):
+    if not (r["batch"] or r["read"] or r.get("pending")) and not r["candidates"] and (remaining<reserve+1 or left<1):
         print("No budget for a new search and review. No calls made.")
         return
     require(sys.stdin.isatty(),"Use an interactive Terminal.")
@@ -1093,8 +1150,9 @@ def discovery_cli(args,phase,prior,legacy):
         print(f"Optional recovery adds {used+remaining-discovery_ceiling(r)} Gemini attempts to this trial. Phase limit stays {MAX_MODEL}.")
     if offer or r.get("recovery_limit"):
         print("Recovery director",MODEL)
-    print(f"Separate trial: up to {remaining} free-tier Gemini calls and {left} Exa Lite searches.")
-    if input(f"Confirm free-only projects and at least USD {PRICE*left} unused Exa credits. Type YES: ")!="YES":
+    print(f"{'Evaluation '+name if name else 'Separate trial'}: up to {remaining} free-tier Gemini calls and {left} Exa Lite searches.")
+    phrase = "AUTHORIZE "+name if name else "YES"
+    if input(f"Confirm free-only projects and at least USD {PRICE*left} unused Exa credits. Type {phrase}: ")!=phrase:
         return
     model.keys["gemini"] = getpass("Free-tier Gemini key: ").strip()
     if left:
@@ -1106,6 +1164,7 @@ def discovery_cli(args,phase,prior,legacy):
     if reopen:
         r.update(done=False,batch=[],read={})
         r.pop("stop_reason",None)
+    model_folder.mkdir(parents=True,exist_ok=True)
     save(path,r)
     try:
         discover(model,exa,path,r)
@@ -1132,6 +1191,9 @@ def main():
     mode.add_argument("--live",action="store_true")
     mode.add_argument("--review",action="store_true",help="Record manual decisions offline")
     parser.add_argument("--discover",action="store_true",help="Autonomous discovery from a blank source list")
+    parser.add_argument("--evaluation",metavar="NAME",help="With --discover: separately authorized fresh evaluation")
+    parser.add_argument("--max-searches",type=int,help="Exa budget, fixed when an evaluation is created")
+    parser.add_argument("--max-attempts",type=int,help="Gemini budget, fixed when an evaluation is created")
     parser.add_argument("--replay",action="store_true",help="Use the saved pilot pages only. With --live, allow up to 3 Gemini attempts and zero searches.")
     parser.add_argument("--corroborate",action="store_true",help="Investigate unlabelled interviews using separate company evidence")
     parser.add_argument("--resolve",type=int,nargs="?",const=0,metavar="SOURCE_ID",help="Investigate a saved interview. Auto-select when only one is unresolved.")
@@ -1151,6 +1213,10 @@ def main():
     require(args.resolve is None or not (args.review or args.inspect),"Choose one mode.")
     require(not args.discover or not (args.inspect or args.replay or args.resolve is not None or args.run!="pilot"),
             "Use --discover alone, with --live or with --review.")
+    require(args.evaluation is None or args.discover and re.fullmatch("[a-zA-Z0-9_-]{1,40}",args.evaluation),
+            "Use --evaluation NAME with --discover.")
+    require(args.evaluation is not None or (args.max_searches is None and args.max_attempts is None),
+            "Budgets apply only to --evaluation.")
     if args.inspect:
         inspect_saved(ROOT,path)
         return

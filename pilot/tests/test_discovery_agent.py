@@ -416,12 +416,12 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         return dict(results=[dict(url=url,text=QUOTE,title="Operations"),
                              dict(url="https://past.example/",text=QUOTE)],costDollars={"total":0.004})
 
-    def cli(self,mode="--live",answer="YES"):
+    def cli(self,mode="--live",answer="YES",extra=()):
         a=self.agent
         def init(client,*args,**kwargs):
             self.send_init(client,*args,send=self.send,**kwargs)
         with patch.object(a,"ROOT",self.root),patch.object(a.Trial,"__init__",init),\
-             patch("sys.argv",["pilot","--discover",mode]),patch.object(a.sys.stdin,"isatty",return_value=True),\
+             patch("sys.argv",["pilot","--discover",mode,*extra]),patch.object(a.sys.stdin,"isatty",return_value=True),\
              patch("builtins.input",return_value=answer),patch.object(a,"getpass",side_effect=["gem-secret","exa-secret"]),\
              patch.object(a,"challenge",side_effect=AssertionError),patch.object(a,"resolve",side_effect=AssertionError):
             a.main()
@@ -686,3 +686,88 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.plan(3)["allowed_actions"],["search","read"])
         data=json.loads(self.report.read_text())
         self.assertEqual((len(data["candidates"]),data["leads"],data["usage"]["exa"]),(1,[],1))
+
+    def evaluate(self,name="fresh",searches=1,attempts=3,answer=None):
+        self.cli(answer=answer or "AUTHORIZE "+name,extra=(
+            "--evaluation",name,"--max-searches",str(searches),"--max-attempts",str(attempts)))
+
+    def history_files(self):
+        return {str(p.relative_to(self.root)):p.read_bytes()
+                for p in self.root.rglob("*.json")}
+
+    def test_imagined_query_is_rejected_with_fewer_than_three_attempts(self):
+        self.send.side_effect=[self.step("search","we keep retyping orders")]
+        with patch.object(self.agent,"ATTEMPT_CAP",2):
+            self.cli()
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini"])
+        self.assertIn("imagined",json.loads(self.report.read_text())["history"][0]["errors"][0])
+
+    def test_evaluation_is_fresh_and_preserves_earlier_history(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),
+                               self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.cli()
+        # The phase ledger being full does not limit a separately budgeted evaluation.
+        self.agent.save(self.phase/"usage.json",[dict(provider="gemini")]*60)
+        before=self.history_files()
+        self.send.reset_mock()
+        self.send.side_effect=[self.step("search",self.next),self.hits("https://other.example/"),
+                               self.step()]
+        self.evaluate()
+        after=self.history_files()
+        self.assertEqual({k:after[k] for k in before},before)
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini","exa","gemini"])
+        self.assertIn(self.first,self.plan(0)["earlier_queries"])
+        self.assertIn("pine.example",self.send.call_args_list[1].args[2]["excludeDomains"])
+        data=json.loads((self.phase/"evaluations/fresh/report.json").read_text())
+        self.assertEqual((data["usage"]["exa"],data["usage"]["gemini"]),(1,2))
+
+    def test_evaluation_needs_its_own_authorization(self):
+        self.evaluate(answer="YES")
+        self.send.assert_not_called()
+        self.assertFalse((self.phase/"evaluations").exists())
+
+    def test_evaluation_budgets_are_validated_and_fixed(self):
+        for searches,attempts in ((0,3),(25,60),(2,4),(1,61)):
+            with self.subTest(searches=searches,attempts=attempts):
+                with self.assertRaises(ResearchUnavailable):
+                    self.evaluate(searches=searches,attempts=attempts)
+        self.send.assert_not_called()
+        self.send.side_effect=[self.step("search",self.first),ResearchUnavailable("exa timeout.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.evaluate()
+        with self.assertRaisesRegex(ResearchUnavailable,"fixed"):
+            self.evaluate(attempts=9)
+        # An unresolved charge in one evaluation also blocks starting another.
+        with self.assertRaisesRegex(ResearchUnavailable,"charges"):
+            self.evaluate("second")
+        self.assertEqual(self.send.call_count,2)
+
+    def test_evaluation_budgets_may_exceed_the_original_trial(self):
+        replies=[]
+        for i in range(5):
+            replies.extend([self.step("search","market "+str(i)),
+                            self.hits(f"https://m{i}.example/")])
+        self.send.side_effect=replies+[self.step()]*6
+        self.evaluate(searches=5,attempts=11)
+        kinds=[c.args[0] for c in self.send.call_args_list]
+        self.assertEqual(kinds.count("exa"),5)
+        self.assertEqual(kinds[-1],"gemini")
+
+    def test_every_evaluation_search_keeps_capacity_for_a_failed_review(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),
+                               ResearchUnavailable("gemini HTTP 429.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.evaluate()
+        self.send.side_effect=[self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.evaluate()
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini","exa","gemini","gemini"])
+        data=json.loads((self.phase/"evaluations/fresh/report.json").read_text())
+        self.assertEqual(len(data["candidates"]),1)
+
+    def test_retry_that_spends_review_capacity_blocks_the_search(self):
+        limited=ResearchUnavailable("gemini HTTP 429.")
+        limited.retry_after=0
+        self.send.side_effect=[limited,self.step("search",self.first)]+[self.step()]*3
+        with patch("scripts.field_trial.time.sleep"):
+            self.evaluate()
+        self.assertNotIn("exa",[c.args[0] for c in self.send.call_args_list])

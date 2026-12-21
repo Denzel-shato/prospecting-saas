@@ -374,3 +374,15 @@ be read when no source is on screen. Evidence checks, caps, ledgers and legacy p
 
 **Limits:** offline tests with mocked providers only; live discovery quality is unmeasured. An existing trial keeps
 its four-search ledger, so a checkpoint that already used three searches has at most one left.
+
+## Engine #1: query guard and separate fresh evaluations (2026-12-21, same branch)
+
+**Changed (`--discover` only):** imagined-sentence queries are now rejected however few attempts remain.
+`--evaluation NAME --max-searches N --max-attempts M` starts a separately authorized run (type `AUTHORIZE NAME`)
+in `phase2/evaluations/NAME/` with its own ledgers, caches and checkpoint. Budgets are fixed at creation
+(N 1-24; M from 2N+1 to 60) and do not draw on the 60-attempt phase ledger. A search is planned only while two
+attempts remain for its review. Earlier queries and researched domains are read, never rewritten.
+Unresolved or stopped Exa charges in any ledger block live runs.
+
+**Preview:** `python3 -m scripts.discovery_agent --discover --evaluation NAME --max-searches N --max-attempts M`,
+then add `--live`. **Tests:** offline only, mocked providers; no live calls. Live quality is unmeasured.
