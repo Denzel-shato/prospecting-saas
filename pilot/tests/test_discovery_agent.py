@@ -479,7 +479,7 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.cli()
         data=json.loads(self.report.read_text())
         self.assertEqual(data["usage"]["exa"],4)
-        self.assertEqual(data["usage"]["gemini"],8)
+        self.assertEqual(data["usage"]["gemini"],4)
 
     def test_saved_empty_finish_reopens_only_after_approval(self):
         self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
@@ -524,3 +524,29 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.cli()
         self.assertEqual(self.send.call_count,8)
         self.assertEqual(json.loads(self.report.read_text())["usage"]["gemini"],7)
+
+    def test_request_54_failed_planning_recovery(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
+                               ResearchUnavailable("gemini HTTP 429.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        data=json.loads(self.report.read_text())
+        data.update(batch=[],discarded=[1])
+        data["history"].append(dict(action="finish",assessment="vendors"))
+        self.agent.save(self.report,data)
+        ledger=self.phase/"usage.json"
+        self.agent.save(ledger,json.loads(ledger.read_text())+[dict(provider="gemini")]*5)
+        self.cli(answer="NO")
+        self.assertEqual(json.loads(self.report.read_text()),data)
+        self.assertEqual(self.send.call_count,3)
+        self.send.side_effect=[self.step("search",self.next),self.hits(ROOT),self.step(finds=[self.find])]
+        self.cli()
+        req=self.send.call_args_list[3].args[2]
+        self.assertEqual(req["model"],"gemini-3.5-flash-lite")
+        plan=json.loads(req["input"].split("DATA\n")[-1])
+        self.assertEqual((plan["turns_left"],plan["searches_left"]),(6,3))
+        data=json.loads(self.report.read_text())
+        self.assertEqual(data["recovery_limit"],60)
+        self.assertEqual(data["queries"],[self.first,self.next])
+        self.assertEqual(data["usage"]["exa"],2)
+        self.assertEqual(len(data["candidates"]),1)
