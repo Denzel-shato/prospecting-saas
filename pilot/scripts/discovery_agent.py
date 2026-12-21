@@ -749,7 +749,10 @@ contained. Use discard for IDs of vendor, generic and irrelevant pages. If those
 change source type AND failure mechanism. If evidence is strong you may pursue related
 sources. Explain your change briefly. Use search for a new query, read for up to three
 exact phrases from different source previews to jump into the cached body, finish to stop.
-Never repeat a query. Empty results are acceptable. Finish on the last turn.
+Never repeat a query. Never lower evidence standards to fill a quota. When no business
+qualifies and searches remain, use the failed batch to choose a meaningfully different
+query or read a promising passage. If search is the only allowed action, pivot now.
+Use only allowed_actions. Finish on the last turn.
 Each find must identify the business, observed harm, specific software hypothesis and
 strongest caveat. Supply its page id, a single exact continuous 30-500 character quote
 from body or passages showing failure and harm, and source_kind own with company_id=id
@@ -813,7 +816,12 @@ def discover(model,exa,path,r):
             save(path,r)
         cards = discovery_cards(r)
         budget = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"])) if left>1 else 0
-        reply = ask(model,BACKUP,DIRECT,MISSION,stage="discovery",turns_left=left,searches_left=budget,
+        pivot = budget>0 and not r["candidates"] and not cards
+        actions = (["search"] if pivot else ["finish"] if left==1 else
+                   (["search"] if budget else [])+["read","finish"])
+        schema = dict(DIRECT,properties=dict(DIRECT["properties"],action=choices(*actions)))
+        reply = ask(model,BACKUP,schema,MISSION,stage="discovery",turns_left=left,searches_left=budget,
+                    allowed_actions=actions,
                     history=r["history"],queries=r["queries"],sources=cards,
                     available=[dict(id=p["id"],title=p["title"]) for p in r["pages"]
                                if p["id"] not in r["batch"] and p["id"] not in r["discarded"]],
@@ -839,8 +847,15 @@ def discover(model,exa,path,r):
         previous_batch,previous_read = r["batch"],r["read"]
         r["batch"],r["read"] = [],{}
         action = reply.get("action")
-        if action=="finish" or model.count("gemini")>=model.ceiling or len(r["history"])>=ATTEMPT_CAP-1:
+        remaining = model.ceiling-model.count("gemini")
+        if remaining<=0 or len(r["history"])>=ATTEMPT_CAP-1:
             r["done"] = True
+            r["stop_reason"] = "Discovery turn limit reached"
+        elif action=="finish" and not r["candidates"] and budget and remaining>=2:
+            errors.append("No supported candidates. Choose a different search based on the failed batch.")
+        elif action=="finish":
+            r["done"] = True
+            r["stop_reason"] = "Model finished" if r["candidates"] else "No further search and review pair available"
         elif action=="search":
             q,goal = reply.get("query"),reply.get("objective")
             if (budget<=0 or not all(isinstance(x,str) and 3<=len(x.strip())<=limit and
@@ -868,7 +883,7 @@ def discover(model,exa,path,r):
                 r["visited"].append([i,start])
         else:
             errors.append("Unknown action")
-        if not r["done"] and not r["read"] and not r.get("pending"):
+        if action!="finish" and not r["done"] and not r["read"] and not r.get("pending"):
             r["batch"],r["read"] = previous_batch,previous_read
         r["history"].append(dict(action=action,assessment=str(reply.get("assessment",""))[:340],
                                  change=str(reply.get("change",""))[:220],shown=list(by_id),
@@ -910,15 +925,21 @@ def discovery_cli(args,phase,prior,legacy):
                     r["metrics"] = metrics(r)
                     save(path,r)
     print("Discovery",metrics(r),path)
+    left = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"]))
+    remaining = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)-model.count("gemini")
+    reopen = (r["done"] and not r["candidates"] and left>0 and remaining>=2
+              and len(r["history"])<=ATTEMPT_CAP-2 and not r.get("pending"))
     if r["done"] and not args.review:
+        if r["history"]:
+            print("Last decision",json.dumps(r["history"][-1],ensure_ascii=True))
+        print("Empty run can resume with a new search." if reopen else
+              r.get("stop_reason","Saved run complete or remaining budget insufficient."))
         for p in r["candidates"]:
             print(json.dumps(p,ensure_ascii=True))
-    if r["done"] or not args.live:
+    if not args.live or (r["done"] and not reopen):
         return
     require(not legacy.usage()["unresolved_exa"] and not exa.usage()["unresolved_exa"]
             and not any(x.get("stop") for x in legacy.log+exa.log),"Check prior search charges.")
-    left = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"]))
-    remaining = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)-model.count("gemini")
     require(remaining>0 and left>=0 and model.count("gemini")>=r["start"],"Attempt budget exhausted.")
     require(sys.stdin.isatty(),"Use an interactive Terminal.")
     try:
@@ -934,6 +955,9 @@ def discovery_cli(args,phase,prior,legacy):
         exa.keys["exa"] = getpass("Exa key: ").strip()
     require(model.keys["gemini"] and (not left or exa.keys["exa"]) and
             model.keys["gemini"]!=exa.keys["exa"],"Missing or repeated key.")
+    if reopen:
+        r.update(done=False,batch=[],read={})
+        r.pop("stop_reason",None)
     save(path,r)
     try:
         discover(model,exa,path,r)
