@@ -89,7 +89,7 @@ The SQLite database retains message subjects and up to 6,000 text characters per
 
 ## Spectre
 
-Start the local server with GEMINI_API_KEY set. The Mac Live launcher prompts privately if it is unset. SPECTRE_LIVE_MODEL overrides gemini-live-1. SPECTRE_MODEL selects the separate Gemini text model. The launcher defaults text to gemini-3.5-flash-lite. Keep secrets out of the frontend.
+Start the local server, open **Preferences → Spectre · Gemini connection**, and save your Gemini API key once. It is stored at `~/.nightjar/spectre-gemini.json` with owner-only permissions, outside Git and the workspace database. The saved key takes precedence over `GEMINI_API_KEY`, which remains supported as a fallback. You can test, replace, or remove the saved key in Preferences. Restarting the app does not require re-entering it. SPECTRE_LIVE_MODEL overrides gemini-live-1. SPECTRE_MODEL selects the separate Gemini text model. The launcher defaults text to gemini-3.5-flash-lite. Keep secrets out of the frontend.
 
 Choose **Ask Spectre** and tap the mic in Chrome. With Gemini Live selected, the server mints a single-use token and your browser streams audio to Google. Speak over playback to interrupt. The mic button stops the session, the speaker button only silences output, and minimizing keeps the microphone active. Use the red phone to close. The keyboard switches to text. Deselect Gemini for browser speech recognition and local lookup. Browser speech providers may process audio online.
 
