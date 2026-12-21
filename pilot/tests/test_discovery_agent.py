@@ -438,7 +438,7 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.assertEqual(calls[1].args[2]["query"],self.first)
         self.assertEqual(calls[3].args[2]["query"],self.next)
         self.assertIn("First person",calls[1].args[2]["objective"])
-        self.assertEqual(calls[3].args[2]["excludeDomains"],["vendor.example"])
+        self.assertEqual(calls[3].args[2]["excludeDomains"],["vendor.example","past.example"])
         self.assertNotIn("past.example",calls[2].args[2]["input"])
         data=json.loads(self.report.read_text())
         self.assertEqual(len(data["pages"]),2)
@@ -550,3 +550,68 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.assertEqual(data["queries"],[self.first,self.next])
         self.assertEqual(data["usage"]["exa"],2)
         self.assertEqual(len(data["candidates"]),1)
+
+    def plan(self,index):
+        return json.loads(self.send.call_args_list[index].args[2]["input"].split("DATA\n")[-1])
+
+    def test_lead_is_preserved_but_never_promoted_or_excluded(self):
+        lead=self.step("search",self.next,discard=[1])
+        part=lead["steps"][0]["content"][0]
+        part["text"]=json.dumps(dict(json.loads(part["text"]),leads=[
+            dict(id=1,quote=QUOTE,signal="weekly checks",missing="cost"),
+            dict(id=1,quote=QUOTE+" invented",signal="x",missing="y")]))
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),lead,
+                               self.hits("https://other.example/")]+[self.step()]*6
+        self.cli()
+        data=json.loads(self.report.read_text())
+        self.assertEqual([x["status"] for x in data["leads"]],["needs_investigation"])
+        self.assertEqual(data["candidates"],[])
+        self.assertEqual(data["discarded"],[])
+        self.assertIn("Lead quote not found",data["history"][1]["errors"][0])
+        self.assertNotIn("pine.example",self.send.call_args_list[3].args[2]["excludeDomains"])
+
+    def test_imagined_sentence_is_rejected_before_exa_is_charged(self):
+        self.send.side_effect=[self.step("search","We are losing hours every week to manual entry"),
+                               self.step("search",self.first),self.hits(ROOT),self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.cli()
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini","gemini","exa","gemini"])
+        self.assertIn("imagined",self.plan(1)["history"][0]["errors"][0])
+
+    def test_query_guard_allows_places_and_descriptions(self):
+        check=self.agent.IMAGINED.search
+        for q in ("Service notices from US parts distributors after a system change",
+                  "Member updates from a cooperative in Portland, OR about billing errors 2026"):
+            self.assertFalse(check(q),q)
+        for q in ("our team keeps retyping orders",'"orders keep getting lost" distributor',
+                  "delays OR backlog notices","I spend every Friday fixing invoices"):
+            self.assertTrue(check(q),q)
+
+    def test_empty_run_is_not_offered_finish_and_sees_search_outcomes(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
+                               self.step("search",self.next,discard=[1]),self.hits(ROOT),
+                               self.step(finds=[self.find])]
+        self.cli()
+        second=self.plan(2)
+        self.assertEqual(second["allowed_actions"],["search","read"])
+        self.assertEqual(second["search_results"][0]["domains"],["vendor.example"])
+        self.assertEqual(self.plan(4)["search_results"][0]["discarded"],1)
+
+    def test_legacy_pending_search_resumes_with_an_identical_request(self):
+        self.send.side_effect=[self.step("search",self.first),ResearchUnavailable("exa timeout.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        data=json.loads(self.report.read_text())
+        data.pop("leads")
+        data["pending"]=dict(query=self.first,objective="old objective",exclude=[])
+        body=dict(query=self.first,type="lite",numResults=10,contents=dict(text=True,highlights=True),
+                  objective="old objective")
+        folder=self.report.parent
+        self.agent.save(folder/("exa-"+self.agent.digest(body)+".json"),self.hits(ROOT))
+        self.agent.save(folder/"usage.json",[dict(provider="exa",cost="0.004",digest=self.agent.digest(body))])
+        self.agent.save(self.report,data)
+        self.send.reset_mock()
+        self.send.side_effect=[self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.cli()
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini"])
+        self.assertEqual(len(json.loads(self.report.read_text())["candidates"]),1)
+

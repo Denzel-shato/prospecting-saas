@@ -348,3 +348,19 @@ Branch `vm1-engine6-v2-context-classification`, based exactly on `a2d157c`. Scop
 **Real benchmark limitation.** The 20-company saved snapshots and baseline report remain gitignored/local-only and were not available through the connected GitHub repository. The full saved Sidekick snapshot set was therefore not independently inspected, and the real 20-company audit was not rerun. No real coverage improvement is claimed. Rerun locally after pulling this branch:
 `python3 -m vm1.e6v2_audit --out runs/engine6-v2-passage-audit-2`
 then compare with `runs/engine6-v2-passage-audit-1/report.md`. Both runs use the same labels and saved source snapshots; keep the original baseline unchanged. No local ignored files were touched by the GitHub-side changes.
+
+## Engine #1 autonomous discovery strategy (2026-12-21, branch `build/business-first-research-v1`)
+
+**Reported failure:** three Exa searches, zero candidates; queries read like invented sentences, results were vendor pages.
+**Code-level causes (the live checkpoint was not available):** the prompt asked for an "ideal operator page" in the operator's
+own words; previews were 450 characters; the model saw no per-query outcome or earlier-run queries; near-misses had nowhere
+to go; `finish` was offered on empty runs and then rejected, using a turn.
+
+**Changed (`--discover` only):** researcher-method prompt with model-chosen market and angle; queries describe documents;
+first-person, quoted-phrase and OR queries are rejected before an Exa charge (while retry budget remains); 900-character
+previews plus friction passages; `search_results` and `earlier_queries` passed to the model; previously researched domains
+excluded at Exa; verbatim-quote `leads` kept as `needs_investigation` (never candidates). Find/quote/identity checks,
+search and call caps, ledgers and pending-search request format are unchanged.
+
+**Tests:** offline only, mocked providers. **Live discovery quality is unmeasured.** Resume or check with
+`python3 -m scripts.discovery_agent --discover` (preview, no calls), then add `--live`.
