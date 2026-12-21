@@ -5,7 +5,10 @@ from pathlib import Path
 from unittest.mock import Mock,patch
 
 from scripts.discovery_agent import Sources,Researcher,run,ResearchUnavailable,CAP,memory,metrics
-from tests.test_gemini_exa import gem,QUOTE,ROOT
+from tests.test_gemini_exa import gem,ROOT
+
+# Neutral passage exercises an explicit read independently of automatic excerpts.
+QUOTE = "Each Friday the team checks missing artwork approvals by hand."
 
 
 def decision(action,finds=None):
@@ -30,7 +33,7 @@ class DiscoveryTests(unittest.TestCase):
             costDollars={"total":0.004},results=[dict(url=ROOT,text="X"*4500+QUOTE,highlights=["approvals"])])))
         self.model=Researcher(root/"phase2","","",Mock())
         self.r=dict(start=0,limit=1,history=[],queries=[],pages=[],expand=[],done=False,candidates=[])
-        self.find=dict(id=1,name="Pine",quote=QUOTE,harm="lost time",opportunity="tracking",caveat="unknown size")
+        self.find=dict(id=1,source_kind="own",company_id=1,identity_quote="",name="Pine",quote=QUOTE,harm="lost time",opportunity="tracking",caveat="unknown size")
 
     def test_expand_and_bind(self):
         self.model.send.side_effect=[decision("search"),decision("read"),decision("finish",[
@@ -174,3 +177,49 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([s["cache_present"] for s in data["searches"]],[True,False])
         self.assertEqual(data["sources"][0]["url"],ROOT)
         self.assertIn(QUOTE,data["sources"][0]["text"])
+
+    def test_deep_interview_unknown_operator_never_assigned_to_publisher(self):
+        quote="Our team loses hours every week fixing failed inventory transfers."
+        self.exa.send.return_value["results"]=[dict(url=ROOT,title="Founder interview",
+                                                  text="Opening remarks. "*1500+quote)]
+        self.model.send.side_effect=[decision("search"),decision("finish",[dict(self.find,quote=quote)])]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertIn(quote,self.model.send.call_args.args[2]["input"])
+        self.assertEqual(r["candidates"],[])
+        self.assertEqual(r["holds"][0]["status"],"identity_unresolved")
+        self.assertIsNone(r["holds"][0]["domain"])
+
+    def test_interview_requires_independent_operator_page_and_matching_actor(self):
+        identity="I am the founder of Ash Workshop."
+        self.exa.send.return_value["results"]=[
+            dict(url=ROOT,title="Podcast",text=identity+" "+QUOTE),
+            dict(url="https://ash.example/",title="Ash Workshop",text="Our company")]
+        item=dict(self.find,name="Ash Workshop",source_kind="interview",company_id=2,identity_quote=identity)
+        self.model.send.side_effect=[decision("search"),decision("finish",[item]),audit(actor="interviewee")]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertEqual(r["candidates"][0]["domain"],"ash.example")
+        self.assertEqual(r["candidates"][0]["url"],ROOT)
+
+    def test_query_pivot(self):
+        from scripts.discovery_agent import same_angle
+        self.assertTrue(same_angle('"currently taking us" "quotes"','"quoting process" "lead time"'))
+        self.assertFalse(same_angle('"production backlog" "shipping"','"quoting process" "lead time"'))
+
+    def test_replay_uses_existing_pages_and_no_exa(self):
+        self.r.update(limit=0,replay=True,queries=["old"],pages=[
+            dict(id=1,url=ROOT,title="Operator",text=QUOTE,highlights=[])])
+        self.model.send.side_effect=[decision("search"),decision("finish",[self.find]),audit()]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertEqual(len(r["candidates"]),1)
+        self.exa.send.assert_not_called()
+        self.assertEqual(self.model.count("gemini"),3)
+
+    def test_focus_jumps_to_literal_phrase(self):
+        self.exa.send.return_value["results"][0]["text"]="Introduction. "*2300+QUOTE
+        read=decision("read")
+        part=read["steps"][0]["content"][0]
+        part["text"]=json.dumps(dict(json.loads(part["text"]),focus="artwork approvals"))
+        self.model.send.side_effect=[decision("search"),read,decision("finish",[self.find]),audit()]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertTrue(r["candidates"])
+        self.assertGreater(r["offsets"]["1"],20000)
