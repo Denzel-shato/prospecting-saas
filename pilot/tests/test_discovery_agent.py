@@ -4,12 +4,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
 
-from scripts.discovery_agent import Sources,Researcher,run,ResearchUnavailable,CAP
+from scripts.discovery_agent import Sources,Researcher,run,ResearchUnavailable,CAP,memory,metrics
 from tests.test_gemini_exa import gem,QUOTE,ROOT
 
 
 def decision(action,finds=None):
     return gem(dict(action=action,query="order delays",ids=[1],note="check",finds=finds or []))
+
+
+def audit(**changes):
+    row = dict(id=1,actor="operator",state="recurring",impact="observed",
+               workflow="addressable",reason="budget unknown")
+    row.update(changes)
+    return gem(dict(rows=[row]))
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -27,7 +34,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_expand_and_bind(self):
         self.model.send.side_effect=[decision("search"),decision("read"),decision("finish",[
-            dict(self.find,quote=QUOTE+" invented"),dict(self.find,id=0),self.find,self.find])]
+            dict(self.find,quote=QUOTE+" invented"),dict(self.find,id=0),self.find,self.find]),audit()]
         result=run(self.model,self.exa,self.path,self.r)
         self.assertEqual([x["url"] for x in result["candidates"]],[ROOT])
         self.assertEqual(len(result["history"][-1]["errors"]),3)
@@ -47,14 +54,85 @@ class DiscoveryTests(unittest.TestCase):
 
     @patch("scripts.field_trial.time.sleep")
     def test_retry_cannot_exceed_cap(self,sleep):
-        self.model.log=[dict(provider="gemini") for _ in range(CAP-1)]
+        self.model.log=[dict(provider="gemini") for _ in range(CAP-2)]
         self.model.send.side_effect=ResearchUnavailable("gemini HTTP 503.")
-        with self.assertRaisesRegex(ResearchUnavailable,"cap"):
+        with self.assertRaisesRegex(ResearchUnavailable,"503"):
             run(self.model,self.exa,self.path,self.r)
-        self.model.send.assert_called_once()
+        self.assertEqual(self.model.send.call_count,2)
         self.exa.send.assert_not_called()
 
     def test_exclusions(self):
         self.exa.excluded.add("pine.example")
         self.model.send.side_effect=[decision("search"),decision("finish",[self.find])]
         self.assertFalse(run(self.model,self.exa,self.path,self.r)["candidates"])
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_retry_cannot_strand_paid_search(self,sleep):
+        for remaining in (2,3):
+            self.model.log=[dict(provider="gemini") for _ in range(CAP-remaining)]
+            self.model.send.side_effect=[ResearchUnavailable("gemini HTTP 503."),decision("search")]
+            r=dict(self.r,history=[],done=False,review=False)
+            self.assertTrue(run(self.model,self.exa,self.path,r)["done"])
+            self.assertEqual(self.model.count("gemini"),CAP-remaining+2)
+            self.exa.send.assert_not_called()
+
+    def test_no_duplicate_reads(self):
+        self.model.send.side_effect=[decision("search")]+[decision("read")]*3
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertEqual(sum(QUOTE in c.args[2]["input"] for c in self.model.send.call_args_list),1)
+        self.assertTrue(r["history"][-1]["exhausted"])
+
+    def test_adaptive_second_search(self):
+        self.r["limit"]=2
+        second=decision("search")
+        part=second["steps"][0]["content"][0]
+        part["text"]=part["text"].replace("order delays","unmatched artwork approvals")
+        self.model.send.side_effect=[decision("search"),second,decision("finish")]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertEqual(len(r["queries"]),2)
+        self.assertEqual(len(r["pages"]),1)
+        self.assertIn("approvals",self.model.send.call_args_list[1].args[2]["input"])
+
+    def test_uncertain_actor_and_other_disqualifiers_fail_closed(self):
+        from scripts.discovery_agent import challenge
+        for reply in (audit(actor="customer"),audit(state="hypothetical"),audit(state="resolved"),
+                      audit(impact="unsupported"),audit(workflow="physical"),gem(dict(rows=[]))):
+            fake=Mock()
+            fake.call.return_value=json.loads(reply["steps"][0]["content"][0]["text"])
+            r=dict(pages=[dict(id=1,text=QUOTE,url=ROOT,title="Test")],candidates=[],holds=[],
+                   proposals=[dict(self.find,opportunity="PRIVATE_HYPOTHESIS")])
+            challenge(fake,r)
+            self.assertNotIn("PRIVATE_HYPOTHESIS",fake.call.call_args.args[1]["input"])
+            self.assertFalse(r["candidates"])
+            self.assertEqual(len(r["holds"]),1)
+
+    def test_highlight_alone_is_not_evidence(self):
+        self.exa.send.return_value["results"][0].update(text="unrelated",highlights=[QUOTE])
+        self.model.send.side_effect=[decision("search"),decision("finish",[self.find])]
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertFalse(r["candidates"])
+        self.assertIn("Quote mismatch",r["history"][-1]["errors"][0])
+
+    def test_review_resume_without_search_replay(self):
+        self.model.send.side_effect=[decision("search"),decision("read"),decision("finish",[self.find]),
+                                     ResearchUnavailable("quota")]
+        with self.assertRaises(ResearchUnavailable):
+            run(self.model,self.exa,self.path,self.r)
+        r=json.loads(self.path.read_text())
+        self.assertEqual(r["candidates"],[])
+        self.model.send.side_effect=[audit(impact="quantified")]
+        result=run(self.model,self.exa,self.path,r)
+        self.assertEqual(result["candidates"][0]["grade"],"A")
+        self.exa.send.assert_called_once()
+        self.assertIsNone(metrics(result)["precision"])
+        result["candidates"][0]["status"]="accepted"
+        self.assertEqual(metrics(result)["precision"],1)
+
+    def test_previous_feedback_and_domains(self):
+        old=self.path.parent/"discovery-agent-v2-old.json"
+        old.write_text(json.dumps(dict(queries=["fresh order"],candidates=[
+            dict(domain="pine.example",status="rejected",feedback="customer problem")])))
+        lessons,queries=memory(self.path.parent,self.path,dict(results=[dict(domain="old.example")]),self.exa)
+        self.assertEqual(queries,["fresh order"])
+        self.assertEqual(lessons[-1]["feedback"],"customer problem")
+        self.assertEqual(self.exa.reviewed,{"pine.example","old.example"})
