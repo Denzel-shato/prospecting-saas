@@ -492,11 +492,27 @@ def labelled_speaker(source):
     return match.group(1) if match else None
 
 
+def profile_matches(source,pages):
+    """Find shared full names, never infer who spoke from a roster."""
+    names = {}
+    for key in ("opening","context","ending"):
+        for m in re.finditer(r"\b[A-Z][a-zA-Z’'-]+ [A-Z][a-zA-Z’'-]+\b",source[key]):
+            name = m.group()
+            for page in pages:
+                if public_url(page["url"])==public_url(source["url"]):
+                    continue
+                pos = page["text"].find(name)
+                if pos>=0 and name not in names:
+                    names[name] = dict(name=name,url=page["url"],
+                        excerpt=page["text"][max(0,pos-60):pos+240])
+    return list(names.values())[:10]
+
+
 def resolution_ready(source,state,available):
     speaker = labelled_speaker(source)
-    if not speaker:
-        return "Held for attribution. No full speaker label on the admission. No API calls needed."
-    if state.get("trace") and state["trace"].get("speaker")!=speaker:
+    if not speaker and not state.get("corroborate"):
+        return "No speaker label. Use --corroborate for a separate company evidence check."
+    if speaker and state.get("trace") and state["trace"].get("speaker")!=speaker:
         return "Held for attribution. Saved speaker differs from the labelled admission."
     if available==1 and not (state.get("trace") or state.get("seeds")):
         return "Last attempt reserved for evidence review. No company page saved."
@@ -514,7 +530,7 @@ def resolution_verdict(source,speaker,pages,decision,today):
     result = dict(status="identity_unresolved",speaker_hypothesis=speaker,domain=None,
                   speaker_confirmed=False,current_status="unverified",
                   source=source["url"],reason=decision.get("reason",""))
-    if not (bio and public_url(bio["url"]) and public_url(bio["url"])!=public_url(source["url"])
+    if not (isinstance(speaker,str) and len(speaker.split())>=2 and bio and public_url(bio["url"]) and public_url(bio["url"])!=public_url(source["url"])
             and isinstance(excerpt,str) and 15<=len(excerpt)<=750 and excerpt in bio["text"]
             and isinstance(name,str) and len(name.strip())>=3 and name in excerpt and speaker in excerpt):
         return result
@@ -523,6 +539,15 @@ def resolution_verdict(source,speaker,pages,decision,today):
             and re.match(r"^"+re.escape(speaker)+r"\s*[:–—-]\s*",turn)
             and not re.search(r"\n\s*(?:\[\d|[^\n:]{1,70}:)",turn)):
         result.update(status="current_status_unverified",attribution=turn,speaker_confirmed=True)
+    if not result["speaker_confirmed"] and not labelled_speaker(source):
+        # A second transcript on the company's own site can directly label the same words.
+        for page in pages:
+            if public_url(page["url"])!=public_url(bio["url"]):
+                continue
+            if labelled_speaker(dict(context=page["text"],quote=source["quote"]))==speaker:
+                result.update(speaker_confirmed=True,attribution_url=page["url"],
+                              status="current_status_unverified",attribution=source["quote"])
+                break
     if not (update and public_url(update["url"])==public_url(bio["url"])
             and isinstance(quote,str) and 30<=len(quote)<=750 and quote in update["text"]
             and isinstance(stamp,str) and stamp and stamp in update["text"]):
@@ -547,11 +572,18 @@ def resolution_verdict(source,speaker,pages,decision,today):
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}",original) and published.isoformat()<original:
         return result
     if decision.get("state")=="resolved":
-        result["status"]="resolved"
+        result.update(status="resolved",current_status="resolved")
     elif decision.get("state")=="ongoing":
         result.update(current_status="ongoing")
         if result["speaker_confirmed"]:
             result.update(status="manual_review",domain=public_url(bio["url"]))
+        elif (decision.get("standalone")=="yes"
+              and not is_media(dict(title="",url=update["url"],text=update["text"]))
+              and normalized(quote) not in normalized(source["context"])
+              and normalized(source["quote"]) not in normalized(quote)):
+            # Only the independent company statement is reviewable, never the interview.
+            result.update(status="independent_evidence_review",domain=public_url(bio["url"]),
+                          review_source=update["url"],review_quote=quote)
     return result
 
 
@@ -571,8 +603,11 @@ def resolve(model,fetcher,source,checkpoint,state,excluded,today):
         save(checkpoint,state)
     trace = state["trace"]
     speaker,mention = trace.get("speaker"),trace.get("mention")
-    require(speaker==labelled_speaker(source) and isinstance(speaker,str) and len(speaker.split())>=2 and isinstance(mention,str)
-            and speaker in mention and any(mention in source[k] for k in ("opening","context","ending")),
+    label = labelled_speaker(source)
+    require((not label and state.get("seeds") and not speaker) or (
+            (not label or speaker==label) and isinstance(speaker,str) and len(speaker.split())>=2
+            and isinstance(mention,str) and speaker in mention
+            and any(mention in source[k] for k in ("opening","context","ending"))),
             "No grounded speaker hypothesis. Original finding remains on hold.")
     pages,links = state["pages"],state["links"]
     publisher = public_url(source["url"])
@@ -613,9 +648,29 @@ def resolve(model,fetcher,source,checkpoint,state,excluded,today):
         save(checkpoint,state)
     for url in state["follow"]:
         read(url)
+    if not label:
+        state["matches"] = profile_matches(source,pages)
+        save(checkpoint,state)
+        if not state["matches"]:
+            return dict(status="identity_unresolved",domain=None,speaker_confirmed=False,
+                        reason="No shared full name on the retrieved pages. No review request made.")
     if pages:
         model.resolution_step = "Evidence review"
-        decision = ask(model,BACKUP,DECISION,DECIDE,speaker=speaker,source=source,pages=pages)
+        if not label:
+            schema = obj(**DECISION["properties"],person=S,standalone=choices("yes","no"))
+            decision = ask(model,BACKUP,schema,DECIDE+
+                " The original is unlabelled. Pick a person from matches ONLY as a hypothesis. "
+                "Use an empty person if ambiguous. Do not invent speaker labels. "
+                "Set standalone to yes only when the dated company statement by itself "
+                "explicitly reports ongoing software-addressable harm to its own operations. "
+                "No inference from similar revenue, staff biographies, the interview or job ads.",
+                matches=state["matches"],source=source,pages=pages)
+            speaker = decision.get("person")
+            if not any(m["name"]==speaker for m in state["matches"]):
+                speaker = None
+                decision = dict(reason="No corroborated affiliation.")
+        else:
+            decision = ask(model,BACKUP,DECISION,DECIDE,speaker=speaker,source=source,pages=pages)
     else:
         decision = dict(reason="No accessible official evidence.")
     state["result"] = resolution_verdict(source,speaker,pages,decision,today)
@@ -630,9 +685,14 @@ def resolve_cli(args,phase,path,model,excluded):
     require(path.is_file(),"No saved report for this mode.")
     source = transcript(json.loads(path.read_text()),args.resolve)
     require(len(args.seed)<=2 and all(public_url(u) for u in args.seed),"Supply up to two public HTTPS pages.")
-    target = phase/("resolution-"+digest([source,args.seed])[:20]+".json")
+    corroborate = getattr(args,"corroborate",False) and not labelled_speaker(source)
+    target = phase/("resolution-"+digest([source,[] if corroborate else args.seed])[:20]+".json")
     state = json.loads(target.read_text()) if target.exists() else dict(
         start=model.count("gemini"),attempted=[],pages=[],links={},seeds=args.seed,source=source)
+    if corroborate:
+        state["corroborate"] = True
+        if args.seed:
+            state["seeds"] = args.seed
     print("Resolution report",target.resolve())
     if "result" in state:
         print("Saved assessment as of",state.get("checked_on","unknown"))
@@ -669,6 +729,7 @@ def main():
     mode.add_argument("--live",action="store_true")
     mode.add_argument("--review",action="store_true",help="Record manual decisions offline")
     parser.add_argument("--replay",action="store_true",help="Use the saved pilot pages only. With --live, allow up to 3 Gemini attempts and zero searches.")
+    parser.add_argument("--corroborate",action="store_true",help="Investigate unlabelled interviews using separate company evidence")
     parser.add_argument("--resolve",type=int,nargs="?",const=0,metavar="SOURCE_ID",help="Investigate a saved interview. Auto-select when only one is unresolved.")
     parser.add_argument("--seed",action="append",default=[],help="Optional public company page for --resolve")
     parser.add_argument("--run",default="pilot",help="Separate checkpoint for a new research brief")
@@ -681,6 +742,7 @@ def main():
     original = path
     if args.replay:
         path = phase/f"discovery-replay-{args.run}.json"
+    require(not args.corroborate or args.resolve is not None,"Use --corroborate with --resolve.")
     require(not args.seed or args.resolve is not None,"Use --seed with --resolve.")
     require(args.resolve is None or not (args.review or args.inspect),"Choose one mode.")
     if args.inspect:
