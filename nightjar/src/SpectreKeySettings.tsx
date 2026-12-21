@@ -6,10 +6,12 @@ export function SpectreKeySettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   useEffect(() => {
     fetch("/api/spectre/key").then(r => { if (!r.ok) throw Error(); return r.json(); })
-      .then(setStatus).catch(() => setMessage("Start the local Spectre server to manage your key."));
+      .then(setStatus).catch(() => setMessage("Could not load Gemini settings. Confirm the local server is running at 127.0.0.1:8765."))
+      .finally(() => setLoading(false));
   }, []);
   async function action(path: string, body?: object) {
     setBusy(true); setMessage("");
@@ -34,14 +36,16 @@ export function SpectreKeySettings() {
       autoComplete="off" spellCheck={false} placeholder="Paste a new Gemini API key"
       onChange={e => setKey(e.target.value)} />
     <div className="options">
-      <button className="outline" disabled={busy || !key.trim() || !status}
+      <button className="outline" disabled={busy || !key.trim()}
         onClick={() => action("/api/spectre/key", { api_key: key.trim() })}>Save key</button>
-      <button className="outline" disabled={busy || !status?.configured}
+      <button className="outline" disabled={busy}
         onClick={() => action("/api/spectre/key/test")}>Test connection</button>
       <button className="outline" disabled={busy || !status?.saved}
         onClick={() => { if (confirm("Remove Spectre's saved Gemini key from this Mac?")) action("/api/spectre/key/remove"); }}>Remove saved key</button>
     </div>
-    {message && <p role="status">{message}</p>}
+    {loading && <p role="status">Loading connection status…</p>}
+    {busy && <p role="status">Working on your request…</p>}
+    {message && <p role="alert" style={{ padding: "10px 0", overflowWrap: "anywhere" }}>{message}</p>}
     <p>The key is stored outside the project and never returned to the browser. This setting requires the local server.</p>
   </section>;
 }
