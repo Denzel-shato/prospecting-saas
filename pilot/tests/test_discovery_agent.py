@@ -346,3 +346,41 @@ class ResolutionTests(unittest.TestCase):
             self.assertEqual(result["status"],"manual_review")
             self.assertEqual(model.count("gemini"),48)
             model.send.assert_called_once()
+
+    def test_unlabelled_official_transcript_requires_same_words_and_name(self):
+        self.src["context"]="A guest speaks. "+QUOTE
+        self.pages.append(dict(id=3,url="https://cedar.example/transcript",text="Other Person: "+QUOTE))
+        self.assertFalse(self.verdict()["speaker_confirmed"])
+        self.pages[-1]["text"]=self.turn
+        self.assertTrue(self.verdict()["speaker_confirmed"])
+
+    def test_unlabelled_uses_remaining_attempt_for_independent_evidence(self):
+        from scripts.discovery_agent import resolve
+        from tests.test_live_research import Fetch
+        self.src["context"]="Someone said "+QUOTE
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            state=dict(start=45,attempted=[],pages=[],links={},corroborate=True,
+                       seeds=[p["url"] for p in self.pages])
+            reply=dict(self.answer,person=self.speaker,attribution="",standalone="yes")
+            model=Researcher(root,"mock","",Mock(return_value=gem(reply)))
+            model.log=[dict(provider="gemini")]*47
+            fetch=Fetch({p["url"]:"<p>"+p["text"]+"</p>" for p in self.pages})
+            result=resolve(model,fetch,self.src,root/"case.json",state,set(),self.today)
+            self.assertEqual(result["status"],"independent_evidence_review")
+            self.assertEqual(result["review_quote"],self.update)
+            self.assertFalse(result["speaker_confirmed"])
+            self.assertEqual(model.count("gemini"),48)
+
+    def test_no_shared_name_no_review_charge(self):
+        from scripts.discovery_agent import resolve
+        from tests.test_live_research import Fetch
+        self.src["context"]=QUOTE
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            state=dict(start=0,attempted=[],pages=[],links={},corroborate=True,seeds=["https://cedar.example/"])
+            model=Researcher(root,"mock","",Mock())
+            result=resolve(model,Fetch({"https://cedar.example/":"<p>Other Company</p>"}),
+                           self.src,root/"case.json",state,set(),self.today)
+            self.assertEqual(result["status"],"identity_unresolved")
+            model.send.assert_not_called()
