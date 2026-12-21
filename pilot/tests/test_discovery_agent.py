@@ -458,10 +458,10 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),ResearchUnavailable("gemini HTTP 429.")]
         with self.assertRaises(ResearchUnavailable):
             self.cli()
-        self.send.side_effect=[self.step()]
+        self.send.side_effect=[self.step(finds=[dict(self.find,id=1,company_id=1)])]
         self.cli()
         self.assertEqual(sum(c.args[0]=="exa" for c in self.send.call_args_list),1)
-        self.assertEqual(json.loads(self.report.read_text())["candidates"],[])
+        self.assertEqual(len(json.loads(self.report.read_text())["candidates"]),1)
 
     def test_no_retry_of_uncertain_charge(self):
         self.send.side_effect=[self.step("search",self.first),ResearchUnavailable("exa timeout.")]
@@ -480,3 +480,47 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         data=json.loads(self.report.read_text())
         self.assertEqual(data["usage"]["exa"],4)
         self.assertEqual(data["usage"]["gemini"],8)
+
+    def test_saved_empty_finish_reopens_only_after_approval(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
+                               ResearchUnavailable("gemini HTTP 429.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        old=json.loads(self.report.read_text())
+        old.update(done=True,batch=[],discarded=[1])
+        old["history"].append(dict(action="finish",assessment="only vendors"))
+        self.agent.save(self.report,old)
+        self.cli(answer="NO")
+        self.assertEqual(json.loads(self.report.read_text()),old)
+        self.assertEqual(self.send.call_count,3)
+        self.send.side_effect=[self.step("search",self.next),self.hits(ROOT),self.step(finds=[self.find])]
+        self.cli()
+        plan=json.loads(self.send.call_args_list[3].args[2]["input"].split("DATA\n")[-1])
+        self.assertEqual(plan["allowed_actions"],["search"])
+        self.assertEqual(plan["history"][-1]["assessment"],"only vendors")
+        self.assertEqual(plan["searches_left"],3)
+        data=json.loads(self.report.read_text())
+        self.assertEqual(data["queries"],[self.first,self.next])
+        self.assertEqual(data["usage"]["exa"],2)
+        self.assertEqual(data["usage"]["gemini"],4)
+        self.assertEqual(len(data["candidates"]),1)
+        self.cli()
+        self.assertEqual(self.send.call_count,6)
+
+    def test_empty_finish_pivots_without_replaying_source_text(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
+                               self.step(discard=[1]),self.step("search",self.next),
+                               self.hits(ROOT),self.step(finds=[self.find])]
+        self.cli()
+        self.assertNotIn(QUOTE,self.send.call_args_list[3].args[2]["input"])
+        data=json.loads(self.report.read_text())
+        self.assertEqual(data["queries"],[self.first,self.next])
+        self.assertTrue(data["done"])
+        self.assertEqual(len(data["candidates"]),1)
+
+    def test_empty_finish_cannot_reset_gemini_cap(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT)]+[self.step()]*7
+        self.cli()
+        self.cli()
+        self.assertEqual(self.send.call_count,8)
+        self.assertEqual(json.loads(self.report.read_text())["usage"]["gemini"],7)
