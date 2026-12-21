@@ -384,3 +384,99 @@ class ResolutionTests(unittest.TestCase):
                            self.src,root/"case.json",state,set(),self.today)
             self.assertEqual(result["status"],"identity_unresolved")
             model.send.assert_not_called()
+
+
+class AutonomousDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        from scripts import discovery_agent as agent
+        from scripts.gemini_exa import Trial
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root=Path(folder.name)
+        self.phase=self.root/"phase2"
+        self.phase.mkdir()
+        self.agent=agent
+        self.report=self.phase/"autonomous/report.json"
+        agent.save(self.root/"report.json",dict(results=[dict(domain="past.example")],usage=dict(exa_attempts=24)))
+        agent.save(self.root/"usage.json",[dict(provider="exa",cost="0.004",digest=str(i)) for i in range(24)])
+        agent.save(self.phase/"usage.json",[dict(provider="gemini") for _ in range(47)])
+        self.send=Mock()
+        self.send_init=Trial.__init__
+        self.first="operators describe lost paperwork"
+        self.next="manufacturers correcting duplicate orders"
+        self.find=dict(id=2,source_kind="own",company_id=2,identity_quote="",name="Pine",
+                       quote=QUOTE,harm="lost time",opportunity="routing",caveat="volume unknown")
+
+    def step(self,action="finish",query="",finds=None,discard=None):
+        return gem(dict(action=action,query=query,objective="First person recurring costs",
+                        assessment="merchant feedback",change="try a different source",
+                        finds=finds or [],discard=discard or [],reads=[]))
+
+    def hits(self,url):
+        return dict(results=[dict(url=url,text=QUOTE,title="Operations"),
+                             dict(url="https://past.example/",text=QUOTE)],costDollars={"total":0.004})
+
+    def cli(self,mode="--live",answer="YES"):
+        a=self.agent
+        def init(client,*args,**kwargs):
+            self.send_init(client,*args,send=self.send,**kwargs)
+        with patch.object(a,"ROOT",self.root),patch.object(a.Trial,"__init__",init),\
+             patch("sys.argv",["pilot","--discover",mode]),patch.object(a.sys.stdin,"isatty",return_value=True),\
+             patch("builtins.input",return_value=answer),patch.object(a,"getpass",side_effect=["gem-secret","exa-secret"]),\
+             patch.object(a,"challenge",side_effect=AssertionError),patch.object(a,"resolve",side_effect=AssertionError):
+            a.main()
+
+    def test_from_blank_to_pivot_and_manual_decision(self):
+        ledger=(self.root/"usage.json").read_bytes()
+        self.send.side_effect=[self.step("search",self.first),self.hits("https://vendor.example/"),
+                               self.step("search",self.next,discard=[1]),self.hits(ROOT),
+                               self.step(finds=[self.find,dict(self.find,quote="wrong"),self.find])]
+        self.cli()
+        calls=self.send.call_args_list
+        self.assertEqual([c.args[0] for c in calls],["gemini","exa","gemini","exa","gemini"])
+        self.assertEqual(json.loads(calls[0].args[2]["input"].split("DATA\n")[-1])["sources"],[])
+        self.assertEqual(calls[1].args[2]["query"],self.first)
+        self.assertEqual(calls[3].args[2]["query"],self.next)
+        self.assertIn("First person",calls[1].args[2]["objective"])
+        self.assertEqual(calls[3].args[2]["excludeDomains"],["vendor.example"])
+        self.assertNotIn("past.example",calls[2].args[2]["input"])
+        data=json.loads(self.report.read_text())
+        self.assertEqual(len(data["pages"]),2)
+        self.assertEqual(len(data["candidates"]),1)
+        self.assertIsNone(data["metrics"]["precision"])
+        self.assertNotIn("-secret",self.report.read_text())
+        self.cli("--review","a")
+        self.assertEqual(json.loads(self.report.read_text())["metrics"]["precision"],1)
+        self.assertEqual((self.root/"usage.json").read_bytes(),ledger)
+        self.assertEqual(self.send.call_count,5)
+
+    def test_no_authorization_no_call(self):
+        self.cli(answer="NO")
+        self.send.assert_not_called()
+
+    def test_resume_never_repeats_search(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),ResearchUnavailable("gemini HTTP 429.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        self.send.side_effect=[self.step()]
+        self.cli()
+        self.assertEqual(sum(c.args[0]=="exa" for c in self.send.call_args_list),1)
+        self.assertEqual(json.loads(self.report.read_text())["candidates"],[])
+
+    def test_no_retry_of_uncertain_charge(self):
+        self.send.side_effect=[self.step("search",self.first),ResearchUnavailable("exa timeout.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        with self.assertRaisesRegex(ResearchUnavailable,"charges"):
+            self.cli()
+        self.assertEqual(self.send.call_count,2)
+
+    def test_search_ceiling_even_if_model_keeps_asking(self):
+        replies=[]
+        for i in range(4):
+            replies.extend([self.step("search","market "+str(i)),self.hits(ROOT)])
+        self.send.side_effect=replies+[self.step("search","extra search")]*4
+        self.cli()
+        data=json.loads(self.report.read_text())
+        self.assertEqual(data["usage"]["exa"],4)
+        self.assertEqual(data["usage"]["gemini"],8)
