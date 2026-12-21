@@ -1,0 +1,229 @@
+"""Durable local dispatch. Only explicitly confirmed jobs enter this table."""
+import json
+import os
+import re
+import sys
+from contextlib import closing
+from dataclasses import replace
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+from fastapi import HTTPException
+
+PILOT = Path(__file__).resolve().parents[1] / "pilot"
+sys.path.insert(0, str(PILOT))
+from vm1.approval import approve_campaign, normalize_email, LedgerIntegrityError
+from vm1.delivery_queue import Queue, digest, utc
+from vm1.gmail_delivery import GmailConfig, GmailDeliveryError, send_approved, validate_messages
+
+CAMPAIGN = "prospectr-first-contact-v1"
+CHECKS = ("email_verified", "contact_route_confirmed", "jurisdiction_cleared",
+          "recipient_type_cleared", "history_checked")
+FOOTER = '\n\nIf you prefer no further emails, reply "unsubscribe".'
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS dispatch(
+    id TEXT PRIMARY KEY, due TEXT NOT NULL, record TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dispatch_member(
+    domain TEXT PRIMARY KEY REFERENCES companies(domain), job TEXT REFERENCES dispatch(id),
+    outcome TEXT NOT NULL, message_id TEXT);
+"""
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def need(condition, message):
+    if not condition:
+        raise HTTPException(422, message)
+
+
+def configure(setup=False):
+    data = Path(os.getenv("PROSPECTR_PILOT", PILOT)).expanduser().resolve()
+    env = data / ".env"
+    if env.is_file():
+        for line in env.read_text().splitlines():
+            if line.startswith("GMAIL_") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key, value)
+    config = GmailConfig.from_env()
+    if not config.client_secret and setup and re.fullmatch(r"[A-Za-z0-9_.-]+",config.client_id):
+        path = Path.home() / "Downloads" / ("client_secret_"+config.client_id+".json")
+        if path.is_file() and input("Use the matching Desktop OAuth file in Downloads for this session? Type YES: ")=="YES":
+            installed = json.loads(path.read_text()).get("installed",{})
+            if installed.get("client_id")==config.client_id:
+                config = replace(config,client_secret=installed.get("client_secret"))
+    if not config.client_secret:
+        raise GmailDeliveryError("Missing GMAIL_CLIENT_SECRET. Run the Desktop OAuth sync helper.")
+    if config.sender_email != "denzelshato.business@gmail.com":
+        raise GmailDeliveryError("Check GMAIL_SENDER_EMAIL.")
+    config = replace(config, database_path=str((data / config.database_path).resolve()),
+                     daily_limit=min(10, config.daily_limit), per_run_limit=min(5, config.per_run_limit))
+    path = Path(config.database_path)
+    suppression = path.with_name("suppression.jsonl")
+    if setup and not path.exists() and not suppression.exists():
+        print("No Gmail ledger found at", path)
+        if input("Only for a first setup with no prior ledger or opt-outs to restore, type NEW: ")=="NEW":
+            queue = Queue(config)
+            suppression.touch(mode=0o600,exist_ok=False)
+            return queue
+    if not path.is_file() or not suppression.is_file():
+        raise GmailDeliveryError("Delivery database missing. Restore it or initialize a new pilot ledger.")
+    import sqlite3
+    with closing(sqlite3.connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'").fetchone():
+            raise GmailDeliveryError("Unrecognized delivery ledger. Restore the correct database.")
+    queue = Queue(config)
+    queue.suppression.entries()
+    return queue
+
+
+def info(q):
+    if not q:
+        return None
+    c = q.config
+    return dict(sender=f"Denzel Shato <{c.sender_email}>", reply=c.reply_to,
+                limit=c.per_run_limit, daily=c.daily_limit,
+                remaining=max(0, c.daily_limit-q.ledger.capacity_used(now())), footer=FOOTER)
+
+
+def guard(db, domain):
+    need(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone(),
+         "Delivery locked. Cancel the scheduled batch before changing a draft.")
+
+
+def history(q, messages):
+    with closing(q.ledger._connect()) as db:
+        for message in messages:
+            email = message["recipient"]
+            need(not db.execute("""SELECT 1 FROM deliveries WHERE recipient=?
+                UNION ALL SELECT 1 FROM queue_members WHERE recipient=?""",(email,email)).fetchone(),
+                "Address already queued or attempted in the pilot ledger.")
+
+
+def action(db, a, q):
+    kind = a["kind"]
+    if kind == "cancel_delivery":
+        job = a.get("job")
+        need(isinstance(job,str) and db.execute(
+            "UPDATE dispatch SET status='cancelled' WHERE id=? AND status IN ('scheduled','blocked')",
+            (job,)).rowcount, "Only pending or blocked batches can be cancelled.")
+        db.execute("DELETE FROM dispatch_member WHERE job=?", (job,))
+        return "Cancelled delivery · "+job[:8]
+    need(q is not None, "Start the local app with --enable-delivery.")
+    if kind == "suppress":
+        need(isinstance(a.get("email"),str), "Enter an email address.")
+        address = normalize_email(a["email"])
+        if not q.suppression.contains(address):
+            q.suppression.add(address, reason="opt_out", source="ProspectR", recorded_at=now().isoformat())
+        return "Opt-out recorded · "+address
+    cfg = info(q)
+    at = now()
+    need(a.get("confirm") is True, "Confirm delivery explicitly.")
+    due = a.get("due")
+    need(isinstance(due,str), "Specify a delivery time.")
+    due = utc(at.isoformat() if due=="now" else due)
+    need(datetime.fromisoformat(due)>=at, "Select a future time.")
+    rows = a.get("items")
+    need(isinstance(rows,list) and 1<=len(rows)<=cfg["limit"], "Check the batch size.")
+    items = []
+    for item in rows:
+        need(isinstance(item,dict) and isinstance(item.get("domain"),str), "Invalid recipient.")
+        domain = item["domain"]
+        guard(db, domain)
+        row = db.execute("""SELECT c.draft,b.original FROM companies c JOIN batches b ON c.batch=b.id
+            JOIN outbox o ON o.domain=c.domain WHERE c.domain=? AND c.stage='shortlist'
+            AND o.reported IS NULL""", (domain,)).fetchone()
+        need(row, "Every draft needs current approval.")
+        p = next(x for x in json.loads(row[1])["items"] if x["domain"]==domain)
+        draft = json.loads(row[0]) if row[0] else p["draft"]
+        email = normalize_email(p["contact"]["email"])
+        body = draft["body"]
+        if not re.search(r"unsubscribe|opt[- ]out|stop receiving",body,re.I):
+            body += FOOTER
+        expected = dict(domain=domain, recipient=email, subject=draft["subject"], body=body,
+                        sender_identity=cfg["sender"],reply_to=cfg["reply"])
+        need(item.get("message")==expected, "Message or sender changed. Review again.")
+        checks = item.get("checks")
+        need(isinstance(checks,dict) and all(checks.get(k) is True for k in CHECKS),
+             "Complete each recipient check.")
+        source = item.get("source")
+        need(isinstance(source,str) and 3<=len(source.strip())<=500, "Enter how the address was verified.")
+        inbox = dict(email=email, status="published_unverified", source_url=p["contact"]["email_url"])
+        items.append(dict(prospect=dict(domain=domain,contact_intelligence=dict(public_business_inboxes=[inbox])),
+                          labels=dict(**{k:checks[k] for k in CHECKS},verified_email=email,email_verification_source=source),
+                          subject=draft["subject"],body=body,sender_identity=cfg["sender"],reply_to=cfg["reply"]))
+    record = approve_campaign(mode="individual" if len(items)==1 else "batch",campaign_id=CAMPAIGN,
+                              items=items,suppression=q.suppression,approved_by="Denzel Shato",approved_at=at.isoformat())
+    messages = record.get("messages") or [record["message"]]
+    validate_messages(messages,CAMPAIGN,q.config)
+    history(q,messages)
+    job = digest([str(q.ledger.path.resolve()),due,record])
+    db.execute("INSERT INTO dispatch VALUES(?,?,?,'scheduled')",(job,due,json.dumps(record)))
+    db.executemany("INSERT INTO dispatch_member VALUES(?,?,'scheduled',NULL)",[(m["domain"],job) for m in messages])
+    return "Scheduled Gmail · "+", ".join(m["recipient"] for m in messages)
+
+
+def event(db, label, job):
+    db.execute("INSERT INTO activity(label,time,action) VALUES(?,?,?)",
+               (label,now().isoformat(),json.dumps(dict(kind="dispatch",job=job))))
+
+
+def tick(connect, q, **transport):
+    """Claim once before network I/O. A crash leaves a locked job for inspection."""
+    at = now()
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT id,due,record FROM dispatch WHERE status='scheduled'
+            AND due<=? ORDER BY due LIMIT 1""",(utc(at.isoformat()),)).fetchone()
+        if not row:
+            return False
+        job,due,raw = row
+        db.execute("UPDATE dispatch SET status='sending' WHERE id=?", (job,))
+        event(db,"Gmail dispatch started · "+job[:8],job)
+    status, reason = "hold", "Inspect Gmail Sent and the delivery ledger. No retry."
+    try:
+        record = json.loads(raw)
+        if digest([str(q.ledger.path.resolve()),due,record])!=job or record["campaign_id"]!=CAMPAIGN:
+            raise RuntimeError()
+        messages = record.get("messages") or [record["message"]]
+        history(q,messages)
+        if any(q.suppression.contains(m["recipient"]) for m in messages):
+            raise GmailDeliveryError("suppressed batch member")
+        if at-datetime.fromisoformat(due)>timedelta(minutes=15):
+            raise ValueError("Missed window")
+        result = send_approved(record,q.config,q.suppression,q.ledger,now=at,**transport)
+        status = "sent" if result["status"]=="sent" else "hold"
+    except HTTPException:
+        reason = "Prior delivery found. Check the pilot ledger."
+    except (GmailDeliveryError,LedgerIntegrityError,ValueError) as exc:
+        msg = str(exc).lower()
+        reason = ("Missed the 15-minute window" if "missed window" in msg else
+                  "Check opt-outs and the suppression ledger" if "suppress" in msg else
+                  "Check Gmail authentication" if "oauth" in msg else
+                  "Sending limit reached" if "limit" in msg else "Preflight failed. Check Gmail settings")
+        status = "blocked"
+    except Exception:
+        pass
+    with closing(connect()) as db, db, closing(q.ledger._connect()) as ledger:
+        db.execute("BEGIN IMMEDIATE")
+        recipients = db.execute("""SELECT c.domain,c.email FROM companies c JOIN dispatch_member m
+            ON c.domain=m.domain WHERE m.job=?""",(job,)).fetchall()
+        outcomes = []
+        for domain,email in recipients:
+            attempt = ledger.execute("""SELECT status,gmail_message_id,completed_at FROM deliveries
+                WHERE campaign_id=? AND recipient=?""",(CAMPAIGN,normalize_email(email))).fetchone()
+            if attempt and status=="blocked":
+                status = "hold"
+            outcomes.append((domain,attempt))
+        if status=="sent" and not all(a and a[0]=="sent" for _,a in outcomes):
+            status = "hold"
+        db.execute("UPDATE dispatch SET status=? WHERE id=?",(status,job))
+        for domain,attempt in outcomes:
+            outcome = attempt[0] if attempt else ("blocked" if status=="blocked" else "not attempted")
+            if outcome=="sent":
+                db.execute("UPDATE outbox SET reported=? WHERE domain=?", (attempt[2],domain))
+            db.execute("UPDATE dispatch_member SET outcome=?,message_id=? WHERE domain=?",
+                       (outcome,attempt[1] if attempt else None,domain))
+            event(db,"Gmail · "+domain+" · "+outcome+("" if outcome=="sent" else " · "+reason),job)
+    return True

@@ -127,3 +127,44 @@
     padding: 2px;
   }
 }
+.dispatch {
+  padding: 22px;
+  overflow-wrap: anywhere;
+}
+.dispatch span,
+.dispatch p,
+.dispatch small {
+  color: var(--sub);
+  font-size: 13px;
+}
+.dispatch h3 {
+  margin: 22px 0 12px;
+}
+.dispatch label,
+.dispatch summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+  line-height: 1.4;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.dispatch summary,
+.dispatch a,
+.dispatch strong {
+  color: var(--gold);
+}
+.dispatch input:not([type="checkbox"]) {
+  background: var(--bg);
+  padding: 12px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 6px 0;
+}
+.proof {
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+  padding-top: 20px;
+}

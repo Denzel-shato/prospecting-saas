@@ -39,16 +39,38 @@ export type Batch = {
   history_check: string;
   items: Prospect[];
 };
-type Approval = { approved?: string; reported?: string };
+type Approval = {
+  delivery?: {
+    status: string;
+    due: string;
+    outcome: string;
+    job: string;
+    messageId?: string;
+  };
+  approved?: string;
+  reported?: string;
+};
 export type Row = Prospect & Approval & { batch: Batch; original: Prospect };
 export type Entry = { label: string; time: string };
 export type State = {
+  gmail?: {
+    sender: string;
+    reply: string;
+    daily: number;
+    remaining: number;
+    footer: string;
+    limit: number;
+  } | null;
   batches: Batch[];
   edits: Record<string, Approval & { stage?: Stage; draft?: Draft }>;
   activity: Entry[];
   rev: number;
 };
 export type Action =
+  | { kind: "schedule"; items: unknown[]; due: string; confirm: true }
+  | { kind: "cancel_delivery"; job: string }
+  | { kind: "suppress"; email: string }
+  | { kind: "restore"; data: unknown }
   | { kind: "approve" | "revoke" | "report"; domains: string[] }
   | { kind: "import"; batch: Batch }
   | { kind: "review"; domains: string[]; stage: Stage }
@@ -128,10 +150,17 @@ export async function persist(s: State, a: Action): Promise<State> {
       throw Error(
         res.status === 409
           ? "Workspace changed. Reload before editing."
-          : "Changes could not be saved. Please check your data.",
+          : (await res.json()).detail || "Changes could not be saved.",
       );
     return res.json();
   }
+  if (
+    a.kind === "schedule" ||
+    a.kind === "restore" ||
+    a.kind === "cancel_delivery" ||
+    a.kind === "suppress"
+  )
+    throw Error("Local server required");
   const edits = { ...s.edits },
     batches = [...s.batches];
   let label = "";

@@ -1,6 +1,6 @@
 # ProspectR
 
-Single-owner prospect review for the Phase 1 JSON format. This application does not automatically send mail, verify inboxes, use AI APIs or modify the pilot ledgers. It is intended for use on your own computer only.
+Single-owner prospect review for the Phase 1 JSON format. The optional local Gmail worker dispatches confirmed jobs using the pilot's delivery and suppression ledgers. The app does not verify inboxes or use AI APIs. It is intended for use on your own computer only.
 
 ## Local SQLite edition
 
@@ -13,7 +13,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Start with `.venv/bin/python server.py` and open http://127.0.0.1:8765 in a browser. Use Ctrl+C to stop. The server binds only to loopback and has no login. Never expose it publicly. No background worker runs.
+Start with `.venv/bin/python server.py` and open http://127.0.0.1:8765 in a browser. Use Ctrl+C to stop. The server binds only to loopback and has no login. Never expose it publicly. This default command leaves the worker paused.
 
 Use Import prospects to open a local Phase 1 JSON file, preview it, then confirm. No sample contacts are bundled in the repository. The original batch, current drafts, review decisions and activity are stored in ~/.nightjar/workspace.sqlite3. Stop the server before copying the database for backup. The SQLite snapshot is for export only. Keep both private. To choose a different database, set NIGHTJAR_DB to its absolute path.
 
@@ -38,6 +38,31 @@ Open Preferences via the profile, or use the star over the illustration to cycle
 
 Shortlist a prospect to see its draft in Outbox. Review the address, sources and prior outreach. Approve one draft or select several and confirm. Editing or moving a prospect off the shortlist clears pending approval. Approval here is local editorial review only. It never authorizes the separate pilot delivery service.
 
-Open Gmail passes the recipient, subject and body through a browser URL to Gmail. This may appear in browser history. Check the active account, sender, reply settings and full message before pressing Send in Gmail. This manual flow has no automated suppression, history or quota checks. Discard stale Gmail drafts separately. After sending, Mark sent records your report and locks the local draft. There is no mailbox sync.
+In manual mode, Open Gmail passes the recipient, subject and body through a browser URL to Gmail. This may appear in browser history. Check the active account, sender, reply settings and full message before pressing Send in Gmail. This manual flow has no automated suppression, history or quota checks. Discard stale Gmail drafts separately. After sending, Mark sent records your report and locks the local draft. There is no mailbox sync.
 
 For a fresh standalone file, use Preferences → Restore previous review snapshot if earlier review edits are missing. Choose an export from the earlier review-only version with the same original batch. Restore before making changes. This importer does not accept outbox approvals. Keep snapshots private and retire the old file once migrated.
+
+## Gmail delivery on a Mac
+
+Use a separate worktree so the original pilot files stay in place. Run once from Terminal.
+
+```sh
+cd ~/Desktop/prospecting-saas &&
+git fetch origin build/nightjar-workspace &&
+git worktree add --detach ~/ProspectR FETCH_HEAD &&
+bash ~/ProspectR/nightjar/start-mac.sh
+```
+
+Restart with the last line only. Use Node 22 and Python 3.11+. The script builds the UI locally, installs the local Python dependencies and starts the loopback server at http://127.0.0.1:8765. Ctrl+C pauses dispatch. The launcher reads the original ~/Desktop/prospecting-saas/pilot/.env and its delivery history. Set PROSPECTR_PILOT to choose another existing pilot directory. Do not run a second dispatcher or the pilot CLI concurrently.
+
+For older OAuth setups, the launcher offers to read the matching Desktop client JSON in Downloads for this session. Alternatively use the sync helper in docs/GMAIL-DELIVERY-SETUP.md with the original .env path. Keep credentials private. The launcher checks configuration locally. Gmail authentication occurs at dispatch.
+
+Only choose NEW if no existing delivery history or suppression file needs restoring. Restore existing files first. Record any opt-outs outside this ledger before scheduling. The Gmail scope cannot read replies. Do not reset the ledger to bypass a hold.
+
+1. In the standalone workspace use Preferences → Export snapshot. In the empty local database use Preferences → Import standalone snapshot. Imports preserve research, edits, review stages and manual send records. Previous approvals and the activity timeline are not transferred. Do not keep sending from the old file.
+2. Approve shortlisted drafts in Outbox. Select Prepare delivery and verify each address, contact route, prior outreach, jurisdiction and recipient type. Review the complete message including the opt-out line and sender. The checks are human attestations.
+3. Choose a local time or leave it blank for immediate dispatch. Only final confirmation authorizes dispatch. Scheduled batches are locked. Cancel the entire pending batch before editing. Already running jobs cannot be cancelled. Gmail acceptance does not prove inbox delivery.
+4. Keep the Mac awake and server running. Previously authorized jobs resume on restart. Jobs over 15 minutes late, over quota, suppressed or blocked before dispatch require review. Check Activity. Cancel blocked jobs and review again. Limits are at most five per batch and ten per rolling 24 hours, or lower configured limits.
+5. For partial, uncertain or interrupted jobs, inspect Gmail Sent and the local delivery ledger. No automatic retry. Backup the workspace database, pilot delivery database and suppression ledger together with all writers stopped. Keep them private.
+
+For direct startup after setup use .venv/bin/python server.py --enable-delivery with PROSPECTR_PILOT pointing at the original pilot data. Run .venv/bin/python -m unittest test_delivery test_server for offline checks.

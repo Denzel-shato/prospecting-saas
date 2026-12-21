@@ -1,0 +1,264 @@
+import { useState } from "react";
+import { type Row, type State, type Action } from "./store";
+import { Clock, ShieldOff, Send } from "lucide-react";
+
+const checks = {
+  email_verified: "I verified the published address",
+  contact_route_confirmed: "This contact route reaches the intended recipient",
+  jurisdiction_cleared: "I checked the applicable outreach rules",
+  recipient_type_cleared: "This recipient type is eligible",
+  history_checked: "I checked prior contact and opt-outs",
+};
+
+export function Delivery({
+  gmail: g,
+  rows,
+  act,
+}: {
+  gmail: State["gmail"];
+  rows: Row[];
+  act: (a: Action) => Promise<void>;
+}) {
+  const [editing, set] = useState(false);
+  const [due, time] = useState("");
+  const [picked, pick] = useState<string[]>([]);
+  const [address, email] = useState("");
+  const ready = rows.filter(
+    (r) => r.stage === "shortlist" && r.approved && !r.reported && !r.delivery,
+  );
+  const selected = ready.filter((r) => picked.includes(r.domain));
+  const jobs = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.delivery && r.delivery.status !== "sent")
+        .map((r) => r.delivery!.job),
+    ),
+  );
+  return (
+    <section className="dispatch card">
+      <div className="obline">
+        <strong>
+          {g ? "Gmail delivery enabled" : "Gmail delivery paused"}
+        </strong>
+        {g && (
+          <span>
+            {g.remaining} of {g.daily} remaining · rolling 24h
+          </span>
+        )}
+      </div>
+      {g ? (
+        <>
+          <p>
+            From {g.sender} · Reply to {g.reply}
+          </p>
+          <div className="obline">
+            <button
+              disabled={!ready.length}
+              className="primary"
+              onClick={() => set(!editing)}
+            >
+              <Send />
+              {editing
+                ? "Close review"
+                : "Prepare delivery (" + ready.length + ")"}
+            </button>
+            <details>
+              <summary>
+                <ShieldOff /> Record opt-out
+              </summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (confirm("Block future API delivery to " + address + "?"))
+                    act({ kind: "suppress", email: address });
+                }}
+              >
+                <input
+                  required
+                  type="email"
+                  aria-label="Opt-out address"
+                  value={address}
+                  placeholder="recipient@example.com"
+                  onChange={(e) => email(e.target.value)}
+                />
+                <button className="outline">Suppress address</button>
+              </form>
+            </details>
+          </div>
+          {editing && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                const items = selected.map((r, i) => ({
+                  domain: r.domain,
+                  source: data.get("source" + i),
+                  checks: Object.fromEntries(
+                    Object.keys(checks).map((k) => [k, data.has(k + i)]),
+                  ),
+                  message: {
+                    domain: r.domain,
+                    recipient: r.contact.email.trim().toLowerCase(),
+                    subject: r.draft.subject,
+                    body: body(r, g.footer),
+                    sender_identity: g.sender,
+                    reply_to: g.reply,
+                  },
+                }));
+                const when = due ? new Date(due).toISOString() : "now";
+                if (
+                  items.length &&
+                  confirm(
+                    "Authorize Gmail to send " +
+                      items.length +
+                      " email(s) " +
+                      (due ? new Date(due).toLocaleString() : "now") +
+                      "?\nFrom " +
+                      g.sender +
+                      "\n" +
+                      items
+                        .map(
+                          (x) =>
+                            x.message.recipient + " — " + x.message.subject,
+                        )
+                        .join("\n"),
+                  )
+                )
+                  act({ kind: "schedule", items, due: when, confirm: true });
+              }}
+            >
+              <h3>Select up to {g.limit} approved drafts</h3>
+              {ready.map((r) => (
+                <label key={r.domain}>
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(r.domain)}
+                    disabled={
+                      selected.length >= g.limit && !picked.includes(r.domain)
+                    }
+                    onChange={(e) =>
+                      pick(
+                        e.target.checked
+                          ? [...picked, r.domain]
+                          : picked.filter((x) => x !== r.domain),
+                      )
+                    }
+                  />
+                  {r.company} · {r.contact.email}
+                </label>
+              ))}
+              {selected.map((r, i) => (
+                <div className="proof" key={r.domain}>
+                  <strong>
+                    {r.contact.name} · {r.country} · {r.contact.route}
+                  </strong>
+                  <p>
+                    <a
+                      target="_blank"
+                      rel="noreferrer"
+                      href={r.contact.email_url}
+                    >
+                      {r.contact.email} ↗
+                    </a>
+                  </p>
+                  <h3>{r.draft.subject}</h3>
+                  <div className="obbody">{body(r, g.footer)}</div>
+                  <input
+                    required
+                    minLength={3}
+                    maxLength={500}
+                    name={"source" + i}
+                    aria-label={"Verification source for " + r.company}
+                    placeholder="How did you verify this address?"
+                  />
+                  {Object.entries(checks).map(([k, title]) => (
+                    <label key={k}>
+                      <input type="checkbox" name={k + i} required />
+                      {title}
+                    </label>
+                  ))}
+                </div>
+              ))}
+              {!!selected.length && (
+                <>
+                  <label>
+                    Send time ·{" "}
+                    {Intl.DateTimeFormat().resolvedOptions().timeZone} · blank
+                    for now
+                    <input
+                      type="datetime-local"
+                      value={due}
+                      onChange={(e) => time(e.target.value)}
+                    />
+                  </label>
+                  <p>
+                    Keep the Mac awake and the local server running. Jobs over
+                    15 minutes late are blocked.
+                  </p>
+                  <button className="primary">
+                    <Clock />
+                    {due ? "Schedule" : "Send now"} ({selected.length})
+                  </button>
+                </>
+              )}
+            </form>
+          )}
+        </>
+      ) : (
+        <p>
+          Start the local server with --enable-delivery to activate Gmail and
+          scheduled jobs.
+        </p>
+      )}
+      {jobs.map((job) => {
+        const members = rows.filter((r) => r.delivery?.job === job);
+        const d = members[0].delivery!;
+        return (
+          <div className="proof" key={job}>
+            <div className="obline">
+              <strong>
+                {d.status} · {new Date(d.due).toLocaleString()}
+              </strong>
+              {["scheduled", "blocked"].includes(d.status) && (
+                <button
+                  className="outline"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "Cancel the whole batch of " + members.length + "?",
+                      )
+                    )
+                      act({ kind: "cancel_delivery", job });
+                  }}
+                >
+                  Cancel batch
+                </button>
+              )}
+            </div>
+            {members.map((r) => (
+              <p key={r.domain}>
+                {r.company} · {r.delivery?.outcome}
+              </p>
+            ))}
+            {d.status === "blocked" && (
+              <small>
+                See Activity for details. Cancel and review before rescheduling.
+              </small>
+            )}
+            {["hold", "sending"].includes(d.status) && (
+              <small>
+                If interrupted, inspect Gmail Sent. No automatic retry.
+              </small>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+function body(r: Row, footer: string) {
+  return (
+    r.draft.body +
+    (/unsubscribe|opt[- ]out|stop receiving/i.test(r.draft.body) ? "" : footer)
+  );
+}

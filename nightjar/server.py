@@ -1,5 +1,10 @@
-"""Single-user ProspectR. Serve only on loopback. No mail or provider integration."""
+"""Single-user ProspectR. Serve only on loopback. Delivery requires explicit startup and per-job confirmation."""
+import delivery
+import sys
 import json
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 import os
 import sqlite3
 from contextlib import closing
@@ -17,7 +22,29 @@ DB = Path(os.getenv("NIGHTJAR_DB", Path.home() / ".nightjar" / "workspace.sqlite
 SCHEMA = json.loads((ROOT / "src/schema.json").read_text())
 CHECK = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 STAGES = {"review": "To review", "hold": "On hold", "shortlist": "Shortlisted", "rejected": "Rejected"}
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+QUEUE = None
+
+
+async def worker():
+    while True:
+        await asyncio.sleep(3)
+        try:
+            await run_in_threadpool(delivery.tick, connect, QUEUE)
+        except Exception:
+            logging.error("Dispatch worker error. Inspect Outbox and the local delivery ledger.")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(worker()) if QUEUE else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+
+
+app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
 
@@ -50,6 +77,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS activity(
             rev INTEGER PRIMARY KEY, label TEXT NOT NULL, time TEXT NOT NULL, action TEXT NOT NULL);
     """)
+    db.executescript(delivery.SCHEMA)
     return db
 
 
@@ -64,7 +92,10 @@ def snapshot(db):
         edits[domain]["approved"] = approved
         if reported:
             edits[domain]["reported"] = reported
-    return dict(rev=log[0][0] if log else 0, edits=edits,
+    for domain,job,due,status,outcome,mid in db.execute("""SELECT m.domain,d.id,d.due,d.status,m.outcome,m.message_id
+            FROM dispatch_member m JOIN dispatch d ON d.id=m.job"""):
+        edits[domain]["delivery"] = dict(job=job,due=due,status=status,outcome=outcome,messageId=mid)
+    return dict(gmail=delivery.info(QUEUE),rev=log[0][0] if log else 0, edits=edits,
                 batches=[json.loads(b) for b, in db.execute("SELECT original FROM batches ORDER BY rowid DESC")],
                 activity=[dict(label=l,time=t) for _,l,t in log])
 
@@ -77,6 +108,33 @@ def require(ok):
 def change(db, action):
     require(isinstance(action, dict))
     kind = action.get("kind")
+    if kind in ("schedule","cancel_delivery","suppress"):
+        try:
+            return delivery.action(db,action,QUEUE)
+        except (ValueError,delivery.GmailDeliveryError,delivery.LedgerIntegrityError,OSError):
+            raise HTTPException(422,"Check addresses, opt-outs, draft placeholders and Gmail settings.") from None
+    if kind == "restore":
+        data = action.get("data")
+        require(not db.execute("SELECT 1 FROM activity").fetchone() and isinstance(data,dict))
+        require(isinstance(data.get("batches"),list) and data["batches"] and isinstance(data.get("edits"),dict))
+        for batch in reversed(data["batches"]):
+            change(db,dict(kind="import",batch=batch))
+        for domain,edit in data["edits"].items():
+            require(isinstance(edit,dict) and not edit.get("delivery"))
+            if "draft" in edit:
+                change(db,dict(kind="draft",domain=domain,draft=edit["draft"]))
+            if "stage" in edit:
+                change(db,dict(kind="review",domains=[domain],stage=edit["stage"]))
+            if edit.get("reported"):
+                stamp = edit["reported"]
+                require(isinstance(stamp,str))
+                try:
+                    stamp = delivery.utc(stamp)
+                except ValueError:
+                    require(False)
+                require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
+                db.execute("INSERT INTO outbox VALUES(?,?,?)",(domain,stamp,stamp))
+        return "Imported standalone workspace · draft approvals reset"
     if kind == "import":
         batch = action.get("batch")
         require(CHECK.is_valid(batch) and batch["items"])
@@ -92,6 +150,7 @@ def change(db, action):
         require(len(set(domains)) == len(domains) and (kind != "report" or len(domains)==1))
         now = datetime.now(timezone.utc).isoformat()
         for domain in domains:
+            delivery.guard(db,domain)
             if kind == "approve":
                 row = db.execute("""SELECT c.stage,c.draft,b.original FROM companies c
                     JOIN batches b ON b.id=c.batch WHERE c.domain=?""",(domain,)).fetchone()
@@ -109,6 +168,7 @@ def change(db, action):
         require(isinstance(stage,str) and stage in STAGES and isinstance(domains,list) and domains)
         for domain in domains:
             require(isinstance(domain,str))
+            delivery.guard(db,domain)
             if stage != "shortlist":
                 db.execute("DELETE FROM outbox WHERE domain=? AND reported IS NULL",(domain,))
             require(db.execute("UPDATE companies SET stage=? WHERE domain=?", (stage,domain)).rowcount == 1)
@@ -119,6 +179,7 @@ def change(db, action):
     rule = SCHEMA["properties"]["items"]["items"]["properties"]["draft"]
     require(isinstance(domain,str) and Draft202012Validator(rule).is_valid(draft)
             and draft["subject"].strip() and draft["body"].strip())
+    delivery.guard(db,domain)
     require(not db.execute("SELECT 1 FROM outbox WHERE domain=? AND reported IS NOT NULL",(domain,)).fetchone())
     db.execute("DELETE FROM outbox WHERE domain=?", (domain,))
     require(db.execute("UPDATE companies SET draft=? WHERE domain=?", (json.dumps(draft),domain)).rowcount == 1)
@@ -169,4 +230,11 @@ def home():
 if __name__ == "__main__":
     import uvicorn
     os.umask(0o077)
+    if sys.argv[1:] in (["--enable-delivery"],["--enable-delivery","--setup"]):
+        try:
+            QUEUE = delivery.configure(setup="--setup" in sys.argv)
+        except (ValueError,delivery.GmailDeliveryError,delivery.LedgerIntegrityError,OSError) as e:
+            raise SystemExit(str(e)) from None
+    elif sys.argv[1:]:
+        raise SystemExit("Use python server.py [--enable-delivery]")
     uvicorn.run(app, host="127.0.0.1", port=8765)

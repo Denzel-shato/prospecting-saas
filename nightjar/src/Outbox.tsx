@@ -1,9 +1,11 @@
+import { Delivery } from "./Delivery";
+import { connected, type State } from "./store";
 import { useState } from "react";
 import { Check, ExternalLink, Mail, Undo2 } from "lucide-react";
 import { load, type Action, type Row } from "./store";
 import "./outbox.css";
 
-const tabs = ["Drafts", "Approved", "Marked sent"];
+const tabs = ["Drafts", "Approved", "Sent"];
 function bucket(r: Row) {
   return r.reported ? 2 : r.approved ? 1 : 0;
 }
@@ -16,12 +18,14 @@ function stamp(s: string) {
 
 export function Outbox({
   rows,
+  gmail,
   rev,
   act,
   open,
   browse,
 }: {
   rows: Row[];
+  gmail: State["gmail"];
   rev: number;
   act: (a: Action) => Promise<void>;
   open: (r: Row) => void;
@@ -81,6 +85,7 @@ export function Outbox({
   }
   return (
     <section className="ob">
+      {connected && <Delivery key={rev} gmail={gmail} rows={rows} act={act} />}
       <div className="obbar">
         {tabs.map((title, i) => (
           <button
@@ -193,13 +198,22 @@ export function Outbox({
             <div className="obbody">{current.draft.body}</div>
             <div className="obfoot">
               <small>
-                {current.reported
-                  ? "Manually marked sent · " + stamp(current.reported)
-                  : current.approved
-                    ? "Approved " +
-                      stamp(current.approved) +
-                      " · Check the sender and message in Gmail before sending. Opening Gmail puts the address and draft in the URL."
-                    : "Approval saves this draft locally. Check prior outreach and opt-outs before sending."}
+                {current.delivery
+                  ? current.delivery.outcome === "sent"
+                    ? "Gmail accepted · " +
+                      stamp(current.reported!) +
+                      " · " +
+                      current.delivery.messageId
+                    : "Delivery locked · " + current.delivery.status
+                  : current.reported
+                    ? "Manually marked sent · " + stamp(current.reported)
+                    : current.approved
+                      ? "Approved " +
+                        stamp(current.approved) +
+                        (gmail
+                          ? " · Use Prepare delivery above."
+                          : " · Check the sender and message in Gmail before sending. Opening Gmail puts the address and draft in the URL.")
+                      : "Approval saves this draft locally. Check prior outreach and opt-outs before sending."}
               </small>
               {!tab ? (
                 <button
@@ -208,7 +222,7 @@ export function Outbox({
                 >
                   <Check /> Approve draft
                 </button>
-              ) : tab === 1 ? (
+              ) : tab === 1 && !current.delivery ? (
                 <div className="obline">
                   <button
                     className="outline"
@@ -223,9 +237,14 @@ export function Outbox({
                   >
                     Mark sent
                   </button>
-                  <button className="primary" onClick={() => compose(current)}>
-                    Open Gmail <ExternalLink />
-                  </button>
+                  {!gmail && (
+                    <button
+                      className="primary"
+                      onClick={() => compose(current)}
+                    >
+                      Open Gmail <ExternalLink />
+                    </button>
+                  )}
                 </div>
               ) : null}
             </div>

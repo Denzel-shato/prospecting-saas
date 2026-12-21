@@ -443,6 +443,30 @@ function App({ initial }: { initial: State }) {
     todo = rows.filter((r) => r.stage === "review"),
     next = todo[0],
     selected = rows.find((x) => x.domain === focus);
+  useEffect(() => {
+    if (
+      !connected ||
+      overlay ||
+      !rows.some(
+        (r) =>
+          r.delivery && ["scheduled", "sending"].includes(r.delivery.status),
+      )
+    )
+      return;
+    let live = true;
+    const id = setInterval(async () => {
+      try {
+        const fresh = await load();
+        if (live && !busy.current && fresh.rev > state.rev) save(fresh);
+      } catch {
+        /* A stopped local server cannot report progress. */
+      }
+    }, 3500);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [state, overlay]);
   const search = (r: Row) =>
     [r.company, r.domain, r.contact.name, r.country, r.problem, r.contact.email]
       .join(" ")
@@ -528,6 +552,7 @@ function App({ initial }: { initial: State }) {
       save(updated);
       dirty.current = false;
       pick([]);
+      if (a.kind === "restore") nav(1);
       if (a.kind === "import") nav(1, "all", a.batch.batch_id);
       if (a.kind === "review") {
         const follow =
@@ -927,7 +952,9 @@ function App({ initial }: { initial: State }) {
                   "Prospects selected for further consideration",
                   "Your original research imports",
                   "A history of your workspace changes",
-                  "Review shortlisted drafts and send manually in Gmail",
+                  state.gmail
+                    ? "Approve drafts and manage scheduled delivery"
+                    : "Review shortlisted drafts and send manually in Gmail",
                 ][page]
               )}
             </div>
@@ -1017,6 +1044,7 @@ function App({ initial }: { initial: State }) {
         ) : page === 6 ? (
           <Outbox
             rows={rows}
+            gmail={state.gmail}
             rev={state.rev}
             act={act}
             open={open}
@@ -1173,6 +1201,33 @@ function App({ initial }: { initial: State }) {
                 Replay detective intro
               </button>
               <h4>Local data</h4>
+              {connected && state.rev === 0 && (
+                <label className="drop">
+                  Import standalone snapshot
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f)
+                        try {
+                          const data = JSON.parse(await f.text());
+                          if (
+                            confirm(
+                              "Import " +
+                                data.batches.length +
+                                " batches? Draft approvals reset. Manually sent records stay locked.",
+                            )
+                          )
+                            act({ kind: "restore", data });
+                        } catch {
+                          alert("Select an exported ProspectR snapshot.");
+                        }
+                    }}
+                  />
+                </label>
+              )}
               {!connected && state.rev === 0 && (
                 <label className="drop">
                   Restore previous review snapshot
