@@ -57,6 +57,7 @@ export type State = {
     ownerTest: string | null;
     testDetail: string | null;
     retryTest: boolean;
+    apiRecovery: string | null;
     sender: string;
     reply: string;
     daily: number;

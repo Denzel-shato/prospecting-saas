@@ -88,7 +88,7 @@ def info(q):
     c = q.config
     test = owner_result(q)
     return dict(sender=f"Denzel Shato <{c.sender_email}>", reply=c.reply_to,
-                testDetail=test["detail"], retryTest=test["retry"],
+                testDetail=test["detail"], retryTest=test["retry"], apiRecovery=test["apiRecovery"],
                 limit=c.per_run_limit, daily=c.daily_limit, ownerTest=test["status"],
                 remaining=max(0, c.daily_limit-q.ledger.capacity_used(now())), footer=FOOTER)
 
@@ -242,13 +242,16 @@ OWNER = "denzelshato.business@gmail.com"
 def owner_result(q):
     with closing(q.ledger._connect()) as db:
         row = db.execute("""SELECT approval_key,status,detail FROM deliveries
-            WHERE approval_key IN (?,?) ORDER BY rowid DESC LIMIT 1""",
-            (SELF_TEST, SELF_TEST+"-recovery")).fetchone()
+            WHERE approval_key IN (?,?) OR approval_key GLOB ? ORDER BY rowid DESC LIMIT 1""",
+            (SELF_TEST, SELF_TEST+"-recovery", SELF_TEST+"-api-*")).fetchone()
     if not row:
-        return dict(status=None,detail=None,retry=False)
+        return dict(status=None,detail=None,retry=False,apiRecovery=None)
     key,status,detail = row
-    return dict(status=status,detail=detail,
-                retry=key==SELF_TEST and status=="outcome_unknown")
+    # Bind confirmation to the previous rejection. A stale tab cannot trigger another attempt.
+    rejected = (status in ("outcome_unknown","rejected") and
+                detail=="Gmail HTTP 403. Enable the Gmail API in the OAuth project.")
+    return dict(status=status,detail=detail,apiRecovery=digest(key) if rejected else None,
+                retry=bool(rejected or (key==SELF_TEST and status=="outcome_unknown")))
 
 
 def test_status(q):
@@ -303,12 +306,17 @@ def failure_detail(exc):
 
 
 def owner_check(q, confirmation):
-    """Fixed message with a single explicitly confirmed recovery attempt. No prospect, draft or workspace changes."""
+    """Explicit owner test. Only confirmed API rejections reopen recovery. No prospect, draft or workspace changes."""
     from vm1.gmail_delivery import _refresh_access_token, _send_one
     need(q is not None and q.config.sender_email == OWNER, "Gmail delivery unavailable.")
     prior = owner_result(q)
     key = SELF_TEST
-    if prior["retry"]:
+    if prior["apiRecovery"]:
+        need(confirmation == {"confirm": OWNER, "checkedSentAndMissing": True,
+                              "enabledAfter": prior["apiRecovery"]},
+             "Enable the Gmail API, check Sent, and confirm a fresh test.")
+        key += "-api-" + prior["apiRecovery"]
+    elif prior["retry"]:
         need(confirmation == {"confirm": OWNER,"checkedSentAndMissing": True},
              "Check Gmail Sent and explicitly confirm the recovery test.")
         key += "-recovery"
@@ -331,7 +339,8 @@ def owner_check(q, confirmation):
         message_id = _send_one(q.config, token, msg)
     except Exception as exc:
         detail = failure_detail(exc)
-        q.ledger.finish(key, "outcome_unknown", now=now(), detail=detail)
+        status = "rejected" if detail=="Gmail HTTP 403. Enable the Gmail API in the OAuth project." else "outcome_unknown"
+        q.ledger.finish(key, status, now=now(), detail=detail)
         logging.warning("ProspectR owner test: %s", detail)
         raise HTTPException(502, detail) from None
     q.ledger.finish(key, "sent", now=now(), message_id=message_id)

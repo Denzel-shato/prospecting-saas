@@ -71,7 +71,7 @@ export function Delivery({
               <label>
                 <input type="checkbox" checked={checkedSent}
                   onChange={(e) => setCheckedSent(e.target.checked)} />
-                I checked Sent in denzelshato.business@gmail.com and found no “ProspectR delivery test”
+                {g.apiRecovery ? "I enabled the Gmail API and checked that the test is missing from Gmail Sent" : "I checked Sent in denzelshato.business@gmail.com and found no “ProspectR delivery test”"}
               </label>
             )}
             {(!g.ownerTest || g.retryTest) && !editing && (
@@ -80,7 +80,7 @@ export function Delivery({
                 disabled={testing || !g.remaining || (g.retryTest && !checkedSent)}
                 onClick={async () => {
                   const owner = "denzelshato.business@gmail.com";
-                  if (!confirm((g.retryTest ? "The first result is unknown. A duplicate is possible. Send one more test to " : "Send one real email to ") + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
+                  if (!confirm((g.apiRecovery ? "Send a new delivery test to " : g.retryTest ? "The first result is unknown. A duplicate is possible. Send one more test to " : "Send one real email to ") + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
                   setTesting(true);
                   setFeedback("");
                   try {
@@ -88,7 +88,7 @@ export function Delivery({
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify(g.retryTest
-                        ? { confirm: owner, checkedSentAndMissing: checkedSent }
+                        ? { confirm: owner, checkedSentAndMissing: checkedSent, enabledAfter: g.apiRecovery || undefined }
                         : { confirm: owner }),
                     });
                     const result = await res.json();
@@ -104,7 +104,7 @@ export function Delivery({
                   }
                 }}
               >
-                {testing ? (feedback ? "Test paused" : "Sending test…") : g.retryTest ? "Retry test once" : "Send test to myself"}
+                {testing ? (feedback ? "Test paused" : "Sending test…") : g.apiRecovery ? "Test after enabling Gmail" : g.retryTest ? "Retry test once" : "Send test to myself"}
               </button>
             )}
             <details>

@@ -229,7 +229,31 @@ class OwnerTest(unittest.TestCase):
         self.assertIn("403",state["testDetail"])
         self.assertIn("Enable the Gmail API",state["testDetail"])
         self.assertNotIn("PRIVATE",str(state))
-        self.assertFalse(state["retryTest"])
+        self.assertTrue(state["retryTest"])
+        self.assertEqual(state["ownerTest"],"rejected")
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,dict(self.confirmation,checkedSentAndMissing=True))
+        self.send.side_effect=None
+        confirmed=dict(self.confirmation,checkedSentAndMissing=True,enabledAfter=state["apiRecovery"])
+        d.owner_check(self.q,confirmed)
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,confirmed)
+        self.assertEqual(d.info(self.q)["ownerTest"],"sent")
+
+    def test_original_api_disabled_recovery_requires_fresh_confirmation(self):
+        key=d.SELF_TEST+"-recovery"
+        self.q.ledger.claim(key,key,d.OWNER,d.now())
+        self.q.ledger.finish(key,"outcome_unknown",now=d.now(),
+            detail="Gmail HTTP 403. Enable the Gmail API in the OAuth project.")
+        state=d.info(self.q)
+        self.assertTrue(state["apiRecovery"])
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,dict(self.confirmation,checkedSentAndMissing=True,enabledAfter="stale"))
+        self.send.assert_not_called()
+        self.send.side_effect=TimeoutError()
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,dict(self.confirmation,checkedSentAndMissing=True,enabledAfter=state["apiRecovery"]))
+        self.assertFalse(d.info(self.q)["retryTest"])
 
     def test_nested_dns_error(self):
         err = d.GmailDeliveryError("private")
