@@ -1,0 +1,47 @@
+import { useEffect, useState } from "react";
+
+type Status = { configured: boolean; saved: boolean };
+
+export function SpectreKeySettings() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    fetch("/api/spectre/key").then(r => { if (!r.ok) throw Error(); return r.json(); })
+      .then(setStatus).catch(() => setMessage("Start the local Spectre server to manage your key."));
+  }, []);
+  async function action(path: string, body?: object) {
+    setBusy(true); setMessage("");
+    try {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body ?? {}),
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(typeof result.detail === "string" ? result.detail : "Request failed");
+      if (path.endsWith("/test")) setMessage("Gemini connection successful.");
+      else { setStatus(result); setKey(""); setMessage(path.endsWith("/remove") ? "Saved key removed." : "Gemini key saved on this Mac."); }
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <section>
+    <h4>Spectre · Gemini connection</h4>
+    <p>{status ? (status.saved ? "API key saved privately on this Mac." : status.configured ? "Gemini configured via environment variable." : "No Gemini key configured.") : "Checking local connection…"}</p>
+    <label htmlFor="spectre-gemini-key">Gemini API key</label>
+    <input id="spectre-gemini-key" type="password" value={key}
+      autoComplete="off" spellCheck={false} placeholder="Paste a new Gemini API key"
+      onChange={e => setKey(e.target.value)} />
+    <div className="options">
+      <button className="outline" disabled={busy || !key.trim() || !status}
+        onClick={() => action("/api/spectre/key", { api_key: key.trim() })}>Save key</button>
+      <button className="outline" disabled={busy || !status?.configured}
+        onClick={() => action("/api/spectre/key/test")}>Test connection</button>
+      <button className="outline" disabled={busy || !status?.saved}
+        onClick={() => { if (confirm("Remove Spectre's saved Gemini key from this Mac?")) action("/api/spectre/key/remove"); }}>Remove saved key</button>
+    </div>
+    {message && <p role="status">{message}</p>}
+    <p>The key is stored outside the project and never returned to the browser. This setting requires the local server.</p>
+  </section>;
+}
