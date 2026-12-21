@@ -136,3 +136,41 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(queries,["fresh order"])
         self.assertEqual(lessons[-1]["feedback"],"customer problem")
         self.assertEqual(self.exa.reviewed,{"pine.example","old.example"})
+
+    def test_requests_39_through_43_recover_without_exa(self):
+        self.r.update(start=38,limit=2,queries=["first","second"],
+                      pages=[dict(id=1,url=ROOT,title="Operator",text=QUOTE,highlights=[])])
+        self.model.log=[dict(provider="gemini")]*43
+        self.exa.log=[dict(provider="exa")]*24
+        self.model.send.return_value=decision("finish",[self.find])
+        r=run(self.model,self.exa,self.path,self.r)
+        self.assertTrue(r["done"])
+        self.assertEqual(r["candidates"],[])
+        self.assertEqual(r["holds"][0]["status"],"needs_evidence_review")
+        self.assertEqual(self.model.count("gemini"),44)
+        self.exa.send.assert_not_called()
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_503_does_not_retry_through_reserved_slot(self,sleep):
+        self.r.update(queries=["first"],pages=[dict(id=1,url=ROOT,title="Operator",text=QUOTE,highlights=[])])
+        self.model.log=[dict(provider="gemini") for _ in range(CAP-2)]
+        self.model.send.side_effect=ResearchUnavailable("gemini HTTP 503.")
+        with self.assertRaisesRegex(ResearchUnavailable,"503"):
+            run(self.model,self.exa,self.path,self.r)
+        self.model.send.assert_called_once()
+        sleep.assert_not_called()
+        self.exa.send.assert_not_called()
+
+    def test_offline_inspection_matches_actual_cache_and_excludes_private_state(self):
+        from scripts.discovery_agent import inspect_saved
+        self.exa.collect("first",[])
+        self.r.update(queries=["first","missing"],memory=["private note"])
+        self.path.write_text(json.dumps(self.r))
+        with patch("scripts.discovery_agent.Sources",side_effect=AssertionError),patch(
+                "scripts.discovery_agent.Researcher",side_effect=AssertionError):
+            dest=inspect_saved(self.exa.root,self.path)
+        data=json.loads(dest.read_text())
+        self.assertNotIn("private note",dest.read_text())
+        self.assertEqual([s["cache_present"] for s in data["searches"]],[True,False])
+        self.assertEqual(data["sources"][0]["url"],ROOT)
+        self.assertIn(QUOTE,data["sources"][0]["text"])
