@@ -615,3 +615,74 @@ class AutonomousDiscoveryTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.send.call_args_list],["gemini"])
         self.assertEqual(len(json.loads(self.report.read_text())["candidates"]),1)
 
+    def reply(self,**extra):
+        value=self.step(extra.pop("action","finish"),extra.pop("query",""),extra.pop("finds",None))
+        part=value["steps"][0]["content"][0]
+        part["text"]=json.dumps(dict(json.loads(part["text"]),**extra))
+        return value
+
+    def test_model_chosen_date_window_reaches_exa(self):
+        from datetime import date,timedelta
+        self.send.side_effect=[self.reply(action="search",query=self.first,since_days=90),
+                               self.hits(ROOT),self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.cli()
+        since=(date.today()-timedelta(days=90)).isoformat()+"T00:00:00.000Z"
+        self.assertEqual(self.send.call_args_list[1].args[2]["startPublishedDate"],since)
+        self.assertEqual(self.plan(0)["today"],date.today().isoformat())
+        self.assertEqual(self.plan(2)["search_results"][0]["published_since"],since)
+
+    def test_no_or_invalid_window_adds_no_date_filter(self):
+        for days in (0,-5,99999,"30",True):
+            with self.subTest(days=days):
+                self.setUp()
+                self.send.side_effect=[self.reply(action="search",query=self.first,since_days=days),
+                                       self.hits(ROOT),self.step(finds=[dict(self.find,id=1,company_id=1)])]
+                self.cli()
+                self.assertNotIn("startPublishedDate",self.send.call_args_list[1].args[2])
+
+    def test_empty_phrase_continues_through_a_long_page(self):
+        deep="Members were billed twice again and staff lost two days correcting it."
+        hit=dict(results=[dict(url=ROOT,text="x "*3000+deep,title="Minutes")],costDollars={"total":0.004})
+        read=self.reply(action="read",reads=[dict(id=1,phrase="")])
+        self.send.side_effect=[self.step("search",self.first),hit,read,read,
+                               self.step(finds=[dict(self.find,id=1,company_id=1,quote=deep)])]
+        self.cli()
+        self.assertTrue(self.plan(3)["sources"][0]["more"])
+        self.assertIn(deep,self.plan(4)["sources"][0]["text"])
+        self.assertEqual(json.loads(self.report.read_text())["candidates"][0]["quote"],deep)
+
+    def test_third_person_harm_is_surfaced_as_a_passage(self):
+        deep="The depot reported repeated delays and a backlog of unreconciled orders."
+        page=dict(id=1,title="Notice",url=ROOT,date="unknown",highlights=[],text="x "*2000+deep)
+        card=self.agent.discovery_cards(dict(pages=[page],batch=[1],read={}))[0]
+        self.assertIn(deep,card["passages"][0]["text"])
+        self.assertEqual(self.agent.passages(page["text"]),[])
+
+    def test_misquoted_find_is_parked_unverified_and_stays_readable(self):
+        wrong=self.step("search",self.next,finds=[dict(self.find,id=1,company_id=1,
+                        quote=QUOTE+" invented words")])
+        read=self.reply(action="read",reads=[dict(id=1,phrase="")])
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),wrong,
+                               self.hits("https://other.example/"),read]+[self.step()]*5
+        self.cli()
+        data=json.loads(self.report.read_text())
+        self.assertEqual([(x["status"],x["quote"]) for x in data["leads"]],[("unverified","")])
+        self.assertEqual(data["candidates"],[])
+        self.assertNotIn("pine.example",self.send.call_args_list[3].args[2]["excludeDomains"])
+        self.assertEqual(self.plan(5)["sources"][0]["id"],1)
+
+    def test_saved_leads_are_readable_when_nothing_is_on_screen(self):
+        self.send.side_effect=[self.step("search",self.first),self.hits(ROOT),
+                               ResearchUnavailable("gemini HTTP 429.")]
+        with self.assertRaises(ResearchUnavailable):
+            self.cli()
+        data=json.loads(self.report.read_text())
+        data.update(batch=[],leads=[dict(id=1,url=ROOT,quote=QUOTE,signal="checks",missing="cost",
+                                        status="needs_investigation")])
+        self.agent.save(self.report,data)
+        self.send.side_effect=[self.reply(action="read",reads=[dict(id=1,phrase="")]),
+                               self.step(finds=[dict(self.find,id=1,company_id=1)])]
+        self.cli()
+        self.assertEqual(self.plan(3)["allowed_actions"],["search","read"])
+        data=json.loads(self.report.read_text())
+        self.assertEqual((len(data["candidates"]),data["leads"],data["usage"]["exa"]),(1,[],1))

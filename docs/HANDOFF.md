@@ -364,3 +364,13 @@ search and call caps, ledgers and pending-search request format are unchanged.
 
 **Tests:** offline only, mocked providers. **Live discovery quality is unmeasured.** Resume or check with
 `python3 -m scripts.discovery_agent --discover` (preview, no calls), then add `--live`.
+
+## Engine #1 follow-up: retrieval window, deeper reads, lead retention (2026-12-21, same branch)
+
+**Changed (`--discover` only):** the model is told today's date and may set `since_days`, sent to Exa as
+`startPublishedDate`; an empty read phrase continues through a long page; passage hints no longer require first-person
+wording; misquoted or incomplete finds are parked as `unverified` leads (empty quote, never candidates); saved leads can
+be read when no source is on screen. Evidence checks, caps, ledgers and legacy pending requests are unchanged.
+
+**Limits:** offline tests with mocked providers only; live discovery quality is unmeasured. An existing trial keeps
+its four-search ledger, so a checkpoint that already used three searches has at most one left.
