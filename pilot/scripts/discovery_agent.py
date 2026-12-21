@@ -8,7 +8,7 @@ import sys
 import re
 
 from scripts.field_trial import BACKUP, ask, require, digest
-from scripts.gemini_exa import ROOT, Trial, MAX_EXA, MAX_MODEL, PRICE, S, I, obj, array, save
+from scripts.gemini_exa import ROOT, Trial, MODEL, MAX_EXA, MAX_MODEL, PRICE, S, I, obj, array, save
 from vm1.ai_research import ResearchUnavailable, public_url
 from vm1.canon import canonical_domain
 
@@ -797,11 +797,17 @@ def discovery_cards(r):
     return cards
 
 
+def discovery_ceiling(r):
+    original = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)
+    return min(original+5, MAX_MODEL, r.get("recovery_limit",original))
+
+
 def discover(model,exa,path,r):
-    model.ceiling = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)
+    model.ceiling = discovery_ceiling(r)
+    director = MODEL if r.get("recovery_limit") else BACKUP
     model.reserve_review = True
     while not r["done"]:
-        left = model.ceiling-model.count("gemini")
+        left = min(model.ceiling-model.count("gemini"),ATTEMPT_CAP-len(r["history"]))
         require(left>0,"Discovery request cap reached. Inspect the saved run.")
         if r.get("pending"):
             step = r["pending"]
@@ -820,7 +826,11 @@ def discover(model,exa,path,r):
         actions = (["search"] if pivot else ["finish"] if left==1 else
                    (["search"] if budget else [])+["read","finish"])
         schema = dict(DIRECT,properties=dict(DIRECT["properties"],action=choices(*actions)))
-        reply = ask(model,BACKUP,schema,MISSION,stage="discovery",turns_left=left,searches_left=budget,
+        if not cards and not budget and not r["candidates"]:
+            r.update(done=True,stop_reason="Insufficient budget for another search and review")
+            save(path,r)
+            break
+        reply = ask(model,director,schema,MISSION,stage="discovery",turns_left=left,searches_left=budget,
                     allowed_actions=actions,
                     history=r["history"],queries=r["queries"],sources=cards,
                     available=[dict(id=p["id"],title=p["title"]) for p in r["pages"]
@@ -926,7 +936,16 @@ def discovery_cli(args,phase,prior,legacy):
                     save(path,r)
     print("Discovery",metrics(r),path)
     left = min(SEARCH_CAP-exa.count("exa"),SEARCH_CAP-len(r["searches"]))
-    remaining = min(MAX_MODEL,r["start"]+ATTEMPT_CAP)-model.count("gemini")
+    used = model.count("gemini")
+    remaining = discovery_ceiling(r)-used
+    # A failed planning request may strand the last call. Offer one fixed extension,
+    # never reset the per-phase ledger or the successful-turn and search limits.
+    offer = (not r.get("recovery_limit") and not r["candidates"] and left>0
+             and not (r.get("pending") or r["batch"] or r["read"])
+             and len(r["history"])<=ATTEMPT_CAP-2 and 0<=remaining<2
+             and used-r["start"]>len(r["history"]) and MAX_MODEL-used>=2)
+    if offer:
+        remaining = min(MAX_MODEL, r["start"]+ATTEMPT_CAP+5)-used
     reopen = (r["done"] and not r["candidates"] and left>0 and remaining>=2
               and len(r["history"])<=ATTEMPT_CAP-2 and not r.get("pending"))
     if r["done"] and not args.review:
@@ -941,12 +960,19 @@ def discovery_cli(args,phase,prior,legacy):
     require(not legacy.usage()["unresolved_exa"] and not exa.usage()["unresolved_exa"]
             and not any(x.get("stop") for x in legacy.log+exa.log),"Check prior search charges.")
     require(remaining>0 and left>=0 and model.count("gemini")>=r["start"],"Attempt budget exhausted.")
+    if not (r["batch"] or r["read"] or r.get("pending")) and not r["candidates"] and (remaining<2 or left<1):
+        print("No budget for a new search and review. No calls made.")
+        return
     require(sys.stdin.isatty(),"Use an interactive Terminal.")
     try:
         import certifi
         os.environ["SSL_CERT_FILE"] = certifi.where()
     except ImportError:
         pass
+    if offer:
+        print(f"Optional recovery adds {used+remaining-discovery_ceiling(r)} Gemini attempts to this trial. Phase limit stays {MAX_MODEL}.")
+    if offer or r.get("recovery_limit"):
+        print("Recovery director",MODEL)
     print(f"Separate trial: up to {remaining} free-tier Gemini calls and {left} Exa Lite searches.")
     if input(f"Confirm free-only projects and at least USD {PRICE*left} unused Exa credits. Type YES: ")!="YES":
         return
@@ -955,6 +981,8 @@ def discovery_cli(args,phase,prior,legacy):
         exa.keys["exa"] = getpass("Exa key: ").strip()
     require(model.keys["gemini"] and (not left or exa.keys["exa"]) and
             model.keys["gemini"]!=exa.keys["exa"],"Missing or repeated key.")
+    if offer:
+        r["recovery_limit"] = used+remaining
     if reopen:
         r.update(done=False,batch=[],read={})
         r.pop("stop_reason",None)
