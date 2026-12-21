@@ -54,6 +54,7 @@ export type Row = Prospect & Approval & { batch: Batch; original: Prospect };
 export type Entry = { label: string; time: string };
 export type State = {
   gmail?: {
+    ownerTest: string | null;
     sender: string;
     reply: string;
     daily: number;

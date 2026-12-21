@@ -1045,6 +1045,10 @@ function App({ initial }: { initial: State }) {
           <Outbox
             rows={rows}
             gmail={state.gmail}
+            refresh={async () => {
+              const fresh = await load();
+              save((old) => fresh.rev >= old.rev ? fresh : old);
+            }}
             rev={state.rev}
             act={act}
             open={open}

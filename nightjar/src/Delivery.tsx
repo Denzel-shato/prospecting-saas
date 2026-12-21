@@ -12,13 +12,17 @@ const checks = {
 
 export function Delivery({
   gmail: g,
+  refresh,
   rows,
   act,
 }: {
+  refresh: () => Promise<void>;
   gmail: State["gmail"];
   rows: Row[];
   act: (a: Action) => Promise<void>;
 }) {
+  const [testing, setTesting] = useState(false);
+  const [feedback, setFeedback] = useState("");
   const [editing, set] = useState(false);
   const [due, time] = useState("");
   const [picked, pick] = useState<string[]>([]);
@@ -62,6 +66,35 @@ export function Delivery({
                 ? "Close review"
                 : "Prepare delivery (" + ready.length + ")"}
             </button>
+            {!g.ownerTest && !editing && (
+              <button
+                className="outline"
+                disabled={testing || !g.remaining}
+                onClick={async () => {
+                  const owner = "denzelshato.business@gmail.com";
+                  if (!confirm("Send one real email to " + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
+                  setTesting(true);
+                  setFeedback("");
+                  try {
+                    const res = await fetch("/api/owner-check", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ confirm: owner }),
+                    });
+                    const result = await res.json();
+                    if (res.ok && result.status === "sent") {
+                      await refresh();
+                      return;
+                    }
+                    setFeedback(result.detail || "Check Gmail Sent and reload.");
+                  } catch {
+                    setFeedback("Connection interrupted. Check Gmail Sent before proceeding.");
+                  }
+                }}
+              >
+                {testing ? (feedback ? "Test paused" : "Sending test…") : "Send test to myself"}
+              </button>
+            )}
             <details>
               <summary>
                 <ShieldOff /> Record opt-out
@@ -84,6 +117,15 @@ export function Delivery({
                 <button className="outline">Suppress address</button>
               </form>
             </details>
+            {(g.ownerTest || feedback) && (
+              <p role="status">
+                {g.ownerTest === "sent"
+                  ? "Gmail accepted your test. Look for “ProspectR delivery test” in Gmail."
+                  : g.ownerTest
+                    ? "Test attempted. Check Gmail Sent. Automatic retry is disabled."
+                    : feedback + " Reload to refresh status."}
+              </p>
+            )}
           </div>
           {editing && (
             <form

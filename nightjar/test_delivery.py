@@ -157,3 +157,42 @@ class ConfigTests(unittest.TestCase):
             queue.suppression.path.unlink()
             with self.assertRaises(d.GmailDeliveryError):
                 d.configure(setup=True)
+
+
+class OwnerTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.q = d.Queue(d.GmailConfig("fake", "fake", d.OWNER, "hello@denzelshato.com",
+                                       database_path=str(root / "ledger.db")))
+        self.q.suppression.path.touch()
+        self.confirmation = {"confirm": d.OWNER}
+        self.token = self.enterContext(patch("vm1.gmail_delivery._refresh_access_token",return_value="mock"))
+        self.send = self.enterContext(patch("vm1.gmail_delivery._send_one",return_value="test-id"))
+
+    def test_fixed_recipient_replay_and_limit(self):
+        d.owner_check(self.q,self.confirmation)
+        self.assertEqual(self.send.call_args.args[2]["recipient"], d.OWNER)
+        self.assertEqual(d.info(self.q)["remaining"],9)
+        self.assertEqual(d.test_status(self.q),"sent")
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,self.confirmation)
+        self.send.assert_called_once()
+
+    def test_reject_wrong_recipient_disabled_and_suppressed(self):
+        for q,body in [(None,self.confirmation),(self.q,{}),(self.q,{"confirm":"another@example.com"}),
+                       (self.q,dict(self.confirmation,to="another@example.com"))]:
+            with self.assertRaises(HTTPException):
+                d.owner_check(q,body)
+        self.q.suppression.add(d.OWNER,reason="opt_out",source="test",recorded_at=d.now().isoformat())
+        with self.assertRaises(HTTPException):
+            d.owner_check(self.q,self.confirmation)
+        self.token.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_uncertain_attempt_is_locked(self):
+        self.send.side_effect=TimeoutError()
+        for _ in range(2):
+            with self.assertRaises(HTTPException):
+                d.owner_check(self.q,self.confirmation)
+        self.assertEqual(d.test_status(self.q),"outcome_unknown")
+        self.send.assert_called_once()

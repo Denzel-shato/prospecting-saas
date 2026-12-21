@@ -83,7 +83,7 @@ def info(q):
         return None
     c = q.config
     return dict(sender=f"Denzel Shato <{c.sender_email}>", reply=c.reply_to,
-                limit=c.per_run_limit, daily=c.daily_limit,
+                limit=c.per_run_limit, daily=c.daily_limit, ownerTest=test_status(q),
                 remaining=max(0, c.daily_limit-q.ledger.capacity_used(now())), footer=FOOTER)
 
 
@@ -227,3 +227,40 @@ def tick(connect, q, **transport):
                        (outcome,attempt[1] if attempt else None,domain))
             event(db,"Gmail · "+domain+" · "+outcome+("" if outcome=="sent" else " · "+reason),job)
     return True
+
+
+SELF_TEST = "prospectr-owner-check-v1"
+OWNER = "denzelshato.business@gmail.com"
+
+
+def test_status(q):
+    with closing(q.ledger._connect()) as db:
+        row = db.execute("SELECT status FROM deliveries WHERE approval_key=?", (SELF_TEST,)).fetchone()
+        return row[0] if row else None
+
+
+def owner_check(q, confirmation):
+    """One fixed message per ledger. No prospect, draft or workspace changes."""
+    from vm1.gmail_delivery import _refresh_access_token, _send_one
+    need(q is not None and q.config.sender_email == OWNER, "Gmail delivery unavailable.")
+    need(confirmation == {"confirm": OWNER}, "Confirm the owner address only.")
+    need(not test_status(q), "Test already attempted. Check Gmail Sent.")
+    msg = dict(sender_identity=f"Denzel Shato <{OWNER}>", recipient=OWNER,
+               reply_to=q.config.reply_to, subject="ProspectR delivery test",
+               body="This is your ProspectR email delivery check. No prospects were contacted.")
+    try:
+        need(not q.suppression.contains(OWNER), "Owner address is suppressed.")
+        token = _refresh_access_token(q.config)
+        need(not q.suppression.contains(OWNER), "Owner address is suppressed.")
+        q.ledger.claim(SELF_TEST, SELF_TEST, OWNER, now(), q.config.daily_limit)
+    except GmailDeliveryError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (LedgerIntegrityError, OSError):
+        raise HTTPException(422, "Check the suppression ledger. No test sent.") from None
+    try:
+        message_id = _send_one(q.config, token, msg)
+    except Exception:
+        q.ledger.finish(SELF_TEST, "outcome_unknown", now=now())
+        raise HTTPException(502, "Result uncertain. Check Gmail Sent before proceeding.") from None
+    q.ledger.finish(SELF_TEST, "sent", now=now(), message_id=message_id)
+    return {"status": "sent"}

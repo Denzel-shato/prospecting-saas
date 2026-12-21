@@ -19,12 +19,14 @@ function stamp(s: string) {
 export function Outbox({
   rows,
   gmail,
+  refresh,
   rev,
   act,
   open,
   browse,
 }: {
   rows: Row[];
+  refresh: () => Promise<void>;
   gmail: State["gmail"];
   rev: number;
   act: (a: Action) => Promise<void>;
@@ -85,7 +87,7 @@ export function Outbox({
   }
   return (
     <section className="ob">
-      {connected && <Delivery key={rev} gmail={gmail} rows={rows} act={act} />}
+      {connected && <Delivery refresh={refresh} key={rev} gmail={gmail} rows={rows} act={act} />}
       <div className="obbar">
         {tabs.map((title, i) => (
           <button

@@ -222,6 +222,11 @@ async def update(request: Request):
     return await run_in_threadpool(write,data)
 
 
+@app.post("/api/owner-check")
+def owner_check(confirmation: dict):
+    return delivery.owner_check(QUEUE, confirmation)
+
+
 @app.get("/",response_class=HTMLResponse)
 def home():
     return (ROOT/"dist/index.html").read_text().replace("<head>",'<head><meta name="nightjar-server" content="1">',1)
