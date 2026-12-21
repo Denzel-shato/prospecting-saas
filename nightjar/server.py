@@ -260,7 +260,7 @@ def set_spectre_key(data: dict):
     import re
     import tempfile
     key = data.get("api_key")
-    if not isinstance(key, str) or not re.fullmatch(r"AIza[\\w-]{20,200}", key.strip()):
+    if not isinstance(key, str) or not re.fullmatch(r"AIza[A-Za-z0-9_-]{20,200}", key.strip()):
         raise HTTPException(422, "Enter a valid Gemini API key.")
     SPECTRE_KEY_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(SPECTRE_KEY_FILE.parent, 0o700)
