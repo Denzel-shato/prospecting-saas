@@ -39,15 +39,17 @@ export type Batch = {
   history_check: string;
   items: Prospect[];
 };
-export type Row = Prospect & { batch: Batch; original: Prospect };
+type Approval = { approved?: string; reported?: string };
+export type Row = Prospect & Approval & { batch: Batch; original: Prospect };
 export type Entry = { label: string; time: string };
 export type State = {
   batches: Batch[];
-  edits: Record<string, { stage?: Stage; draft?: Draft }>;
+  edits: Record<string, Approval & { stage?: Stage; draft?: Draft }>;
   activity: Entry[];
   rev: number;
 };
 export type Action =
+  | { kind: "approve" | "revoke" | "report"; domains: string[] }
   | { kind: "import"; batch: Batch }
   | { kind: "review"; domains: string[]; stage: Stage }
   | { kind: "draft"; domain: string; draft: Draft };
@@ -137,16 +139,64 @@ export async function persist(s: State, a: Action): Promise<State> {
     batches.unshift(check(a.batch, s));
     label = "Imported " + a.batch.items.length + " prospects";
   } else if (a.kind === "review") {
-    for (const d of a.domains) edits[d] = { ...edits[d], stage: a.stage };
+    for (const d of a.domains) {
+      edits[d] = { ...edits[d], stage: a.stage };
+      if (a.stage !== "shortlist" && !edits[d].reported)
+        delete edits[d].approved;
+    }
     label =
       labels[a.stage] +
       " · " +
       (a.domains.length === 1
         ? rowsOf(s).find((p) => p.domain === a.domains[0])?.company
         : a.domains.length + " prospects");
-  } else {
-    edits[a.domain] = { ...edits[a.domain], draft: a.draft };
+  } else if (a.kind === "draft") {
+    if (edits[a.domain]?.reported) throw Error("Sent drafts are locked.");
+    edits[a.domain] = {
+      ...edits[a.domain],
+      draft: a.draft,
+      approved: undefined,
+    };
     label = "Draft saved · " + a.domain;
+  } else {
+    const now = new Date().toISOString();
+    const rows = rowsOf(s);
+    if (
+      !a.domains.length ||
+      new Set(a.domains).size !== a.domains.length ||
+      (a.kind === "report" && a.domains.length !== 1)
+    )
+      throw Error("Invalid selection");
+    for (const domain of a.domains) {
+      const row = rows.find((r) => r.domain === domain);
+      if (
+        !row ||
+        row.reported ||
+        row.stage !== "shortlist" ||
+        !!row.approved === (a.kind === "approve")
+      )
+        throw Error("Check the draft status.");
+      if (
+        a.kind === "approve" &&
+        (!row.draft.subject.trim() ||
+          !row.draft.body.trim() ||
+          /[\r\n]/.test(row.draft.subject))
+      )
+        throw Error("Check the message and subject.");
+      edits[domain] = {
+        ...edits[domain],
+        approved: a.kind === "revoke" ? undefined : row.approved || now,
+        reported: a.kind === "report" ? now : undefined,
+      };
+    }
+    label =
+      {
+        approve: "Draft approved",
+        revoke: "Approval removed",
+        report: "Marked sent manually",
+      }[a.kind] +
+      " · " +
+      a.domains.join(", ");
   }
   const result = {
     batches,
@@ -159,4 +209,67 @@ export async function persist(s: State, a: Action): Promise<State> {
     throw Error("Workspace changed. Reload before editing.");
   localStorage.setItem(key, JSON.stringify(result));
   return result;
+}
+
+// Only the legacy review edition can be migrated. Never import mail approvals.
+export function migrateReview(raw: string, current: State) {
+  if (connected || current.rev !== 0)
+    throw Error("Use a fresh standalone workspace.");
+  const prev = JSON.parse(raw);
+  const state: State = { rev: 1, batches: [], edits: {}, activity: [] };
+  if (
+    !Array.isArray(prev.batches) ||
+    !prev.batches.length ||
+    !prev.edits ||
+    !Array.isArray(prev.activity)
+  )
+    throw Error("Choose a review snapshot.");
+  for (const value of prev.batches) state.batches.push(check(value, state));
+  for (const b of current.batches)
+    if (!state.batches.some((v) => JSON.stringify(v) === JSON.stringify(b)))
+      throw Error("The original research batch doesn't match.");
+  const domains = new Set(rowsOf(state).map((r) => r.domain));
+  const validDraft = new Ajv({ strict: false }).compile<Draft>(
+    schema.properties.items.items.properties.draft,
+  );
+  for (const [domain, edit] of Object.entries(prev.edits as State["edits"])) {
+    if (
+      !domains.has(domain) ||
+      Object.keys(edit).some((k) => !["stage", "draft"].includes(k)) ||
+      (edit.stage !== undefined &&
+        !(
+          Object.hasOwn(labels, edit.stage) && typeof edit.stage === "string"
+        )) ||
+      (edit.draft !== undefined && !validDraft(edit.draft))
+    )
+      throw Error(
+        "Only earlier review snapshots without outbox records are supported.",
+      );
+    state.edits[domain] = edit;
+  }
+  for (const entry of prev.activity) {
+    if (
+      typeof entry.label !== "string" ||
+      typeof entry.time !== "string" ||
+      !Number.isFinite(Date.parse(entry.time))
+    )
+      throw Error("Invalid activity.");
+    state.activity.push({ label: entry.label, time: entry.time });
+  }
+  if (
+    !confirm(
+      "Restore " +
+        domains.size +
+        " prospects and their review decisions in this file?",
+    )
+  )
+    return;
+  if (localStorage.getItem(key))
+    throw Error("Workspace changed. Reload first.");
+  state.activity.unshift({
+    label: "Review snapshot restored",
+    time: new Date().toISOString(),
+  });
+  localStorage.setItem(key, JSON.stringify(state));
+  location.reload();
 }

@@ -68,5 +68,48 @@ class Workspace(unittest.TestCase):
         self.assertEqual(server.read(), before)
 
 
+
+    def action(self, kind, **kw):
+        return server.write(dict(rev=server.read()["rev"], action=dict(kind=kind, **kw)))
+
+    def test_outbox_atomic_approval_and_revocation(self):
+        domains = ["demo.example"]
+        with self.assertRaises(HTTPException):
+            self.action("approve", domains=domains)
+        self.action("review", domains=domains, stage="shortlist")
+        before = server.read()
+        with self.assertRaises(HTTPException):
+            self.action("approve", domains=domains+["missing.example"])
+        self.assertEqual(server.read(), before)
+        self.action("approve", domains=domains)
+        self.assertIn("approved",server.read()["edits"][domains[0]])
+        self.action("revoke", domains=domains)
+        self.assertNotIn("approved",server.read()["edits"][domains[0]])
+
+    def test_draft_and_stage_invalidate_approval(self):
+        domains = ["demo.example"]
+        self.action("review", domains=domains, stage="shortlist")
+        self.action("approve", domains=domains)
+        self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
+        self.assertNotIn("approved", server.read()["edits"][domains[0]])
+        self.action("approve", domains=domains)
+        self.action("review", domains=domains, stage="hold")
+        self.assertNotIn("approved", server.read()["edits"][domains[0]])
+
+    def test_manual_record_requires_approval_and_blocks_repeat(self):
+        domains = ["demo.example"]
+        self.action("review", domains=domains, stage="shortlist")
+        with self.assertRaises(HTTPException):
+            self.action("report", domains=domains)
+        self.action("approve", domains=domains)
+        self.action("report", domains=domains)
+        self.assertIn("reported", server.read()["edits"][domains[0]])
+        for kind in ("report","revoke","approve"):
+            with self.assertRaises(HTTPException):
+                self.action(kind, domains=domains)
+        with self.assertRaises(HTTPException):
+            self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
+
+
 if __name__ == "__main__":
     unittest.main()

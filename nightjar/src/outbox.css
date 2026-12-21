@@ -1,0 +1,129 @@
+.ob {
+  margin-top: 22px;
+}
+.obbar,
+.obtools,
+.obline,
+.obrow,
+.obtools label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.obbar {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+  gap: 24px;
+}
+.obbar button {
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+.obbar button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: currentColor;
+}
+.obbar b {
+  font: 12px Plex;
+  background: var(--hover);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+.obgrid {
+  display: grid;
+  grid-template-columns: minmax(275px, 32%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.obtools,
+.obline {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.obtools {
+  padding: 14px;
+}
+.obtools .outline {
+  font-size: 12px;
+  padding: 8px;
+}
+.obscroll {
+  max-height: 61vh;
+  overflow: auto;
+}
+.obrow {
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  border-left: 2px solid transparent;
+}
+.obrow:hover,
+.obrow[data-active="true"] {
+  background: var(--hover);
+}
+.obrow[data-active="true"] {
+  border-left-color: var(--gold);
+}
+.obrow button {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+  text-align: left;
+  padding: 18px 0;
+}
+.obrow button > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  margin: 0;
+}
+.obrow span,
+.obto,
+.obtools {
+  color: var(--sub);
+  font-size: 13px;
+}
+.obmail {
+  padding: clamp(16px, 2.3vw, 34px);
+  overflow-wrap: anywhere;
+}
+.obmail h2 {
+  margin: 24px 0 14px;
+  line-height: 1.14;
+}
+.obto {
+  line-height: 1.8;
+}
+.obto a {
+  color: var(--gold);
+}
+.obbody {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  border-block: 1px solid var(--border);
+  margin: 20px 0;
+  padding: 22px 0;
+}
+.obfoot small {
+  display: block;
+  margin-bottom: 16px;
+  line-height: 1.6;
+}
+@media (max-width: 1050px) {
+  .obgrid {
+    grid-template-columns: 100%;
+  }
+  .obscroll {
+    max-height: 215px;
+  }
+  .obbar {
+    gap: 12px;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .obbar b {
+    padding: 2px;
+  }
+}

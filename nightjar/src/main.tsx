@@ -1,3 +1,6 @@
+import { migrateReview } from "./store";
+import { Outbox } from "./Outbox";
+import { Mail } from "lucide-react";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -59,6 +62,7 @@ const sections = [
   "Shortlist",
   "Batches",
   "Activity",
+  "Outbox",
 ];
 type Overlay =
   | "Import prospects"
@@ -309,9 +313,18 @@ function Details({
         </div>
         {mail ? (
           <>
+            {r.reported ? (
+              <p>Marked sent manually. This draft is locked.</p>
+            ) : r.approved ? (
+              <p>
+                Saving edits removes approval. Discard any old Gmail drafts
+                separately.
+              </p>
+            ) : null}
             <label>
               Subject
               <input
+                readOnly={!!r.reported}
                 value={draft.subject}
                 maxLength={100}
                 onChange={(e) => update({ ...draft, subject: e.target.value })}
@@ -322,12 +335,16 @@ function Details({
               <textarea
                 rows={12}
                 maxLength={1500}
+                readOnly={!!r.reported}
                 value={draft.body}
                 onChange={(e) => update({ ...draft, body: e.target.value })}
               />
             </label>
             <div className="line">
-              <button onClick={() => update(r.original.draft)}>
+              <button
+                disabled={!!r.reported}
+                onClick={() => update(r.original.draft)}
+              >
                 Restore original
               </button>
               <button
@@ -526,7 +543,9 @@ function App({ initial }: { initial: State }) {
           ? "Draft saved"
           : a.kind === "import"
             ? "Batch imported"
-            : "Review updated",
+            : a.kind === "review"
+              ? "Review updated"
+              : updated.activity[0].label.split(" · ")[0],
       );
     } catch (e) {
       alert((e as Error).message);
@@ -712,7 +731,11 @@ function App({ initial }: { initial: State }) {
           </span>
           <span className={"badge " + r.stage}>
             <i />
-            {labels[r.stage]}
+            {r.reported
+              ? "Marked sent"
+              : r.approved
+                ? "Approved"
+                : labels[r.stage]}
           </span>
           <ChevronRight className="chev" />
         </div>
@@ -786,6 +809,11 @@ function App({ initial }: { initial: State }) {
           {navItem(1, Building2)}
           {navItem(2, Inbox, todo.length)}
           {navItem(3, Star)}
+          {navItem(
+            6,
+            Mail,
+            rows.filter((r) => r.stage === "shortlist" && !r.reported).length,
+          )}
           <div className="group">Research</div>
           {navItem(4, Layers3)}
           <button
@@ -899,6 +927,7 @@ function App({ initial }: { initial: State }) {
                   "Prospects selected for further consideration",
                   "Your original research imports",
                   "A history of your workspace changes",
+                  "Review shortlisted drafts and send manually in Gmail",
                 ][page]
               )}
             </div>
@@ -985,6 +1014,14 @@ function App({ initial }: { initial: State }) {
               {activity(3)}
             </div>
           </div>
+        ) : page === 6 ? (
+          <Outbox
+            rows={rows}
+            rev={state.rev}
+            act={act}
+            open={open}
+            browse={() => nav(1)}
+          />
         ) : page === 5 ? (
           activity(state.activity.length)
         ) : page === 4 ? (
@@ -1136,6 +1173,25 @@ function App({ initial }: { initial: State }) {
                 Replay detective intro
               </button>
               <h4>Local data</h4>
+              {!connected && state.rev === 0 && (
+                <label className="drop">
+                  Restore previous review snapshot
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f)
+                        try {
+                          migrateReview(await f.text(), state);
+                        } catch (err) {
+                          alert((err as Error).message);
+                        }
+                    }}
+                  />
+                </label>
+              )}
               <p>
                 Denzel Shato ·{" "}
                 {connected ? "Local SQLite database" : "Local browser storage"}

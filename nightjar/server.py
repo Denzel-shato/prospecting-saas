@@ -44,6 +44,9 @@ def connect():
             domain TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL COLLATE NOCASE,
             batch TEXT NOT NULL REFERENCES batches(id), name TEXT NOT NULL,
             stage TEXT NOT NULL, draft TEXT);
+        CREATE TABLE IF NOT EXISTS outbox(
+            domain TEXT PRIMARY KEY REFERENCES companies(domain),
+            approved TEXT NOT NULL, reported TEXT);
         CREATE TABLE IF NOT EXISTS activity(
             rev INTEGER PRIMARY KEY, label TEXT NOT NULL, time TEXT NOT NULL, action TEXT NOT NULL);
     """)
@@ -57,6 +60,10 @@ def snapshot(db):
         edits[domain] = {"stage": stage}
         if draft:
             edits[domain]["draft"] = json.loads(draft)
+    for domain, approved, reported in db.execute("SELECT domain,approved,reported FROM outbox"):
+        edits[domain]["approved"] = approved
+        if reported:
+            edits[domain]["reported"] = reported
     return dict(rev=log[0][0] if log else 0, edits=edits,
                 batches=[json.loads(b) for b, in db.execute("SELECT original FROM batches ORDER BY rowid DESC")],
                 activity=[dict(label=l,time=t) for _,l,t in log])
@@ -79,11 +86,31 @@ def change(db, action):
             db.execute("INSERT INTO companies VALUES(?,?,?,?,?,NULL)",
                        (item["domain"], item["contact"]["email"], batch["batch_id"], item["company"], item["stage"]))
         return f"Imported {len(batch['items'])} prospects"
+    if kind in ("approve", "revoke", "report"):
+        domains = action.get("domains")
+        require(isinstance(domains,list) and domains and all(isinstance(d,str) for d in domains))
+        require(len(set(domains)) == len(domains) and (kind != "report" or len(domains)==1))
+        now = datetime.now(timezone.utc).isoformat()
+        for domain in domains:
+            if kind == "approve":
+                row = db.execute("""SELECT c.stage,c.draft,b.original FROM companies c
+                    JOIN batches b ON b.id=c.batch WHERE c.domain=?""",(domain,)).fetchone()
+                require(row and row[0]=="shortlist")
+                draft = json.loads(row[1]) if row[1] else next(i["draft"] for i in json.loads(row[2])["items"] if i["domain"]==domain)
+                require(draft["subject"].strip() and draft["body"].strip() and not set("\r\n").intersection(draft["subject"]))
+                db.execute("INSERT INTO outbox VALUES(?,?,NULL)", (domain,now))
+            elif kind == "revoke":
+                require(db.execute("DELETE FROM outbox WHERE domain=? AND reported IS NULL",(domain,)).rowcount==1)
+            else:
+                require(db.execute("UPDATE outbox SET reported=? WHERE domain=? AND reported IS NULL",(now,domain)).rowcount==1)
+        return {"approve":"Draft approved","revoke":"Approval removed","report":"Marked sent manually"}[kind]+" · "+", ".join(domains)
     if kind == "review":
         domains, stage = action.get("domains"), action.get("stage")
         require(isinstance(stage,str) and stage in STAGES and isinstance(domains,list) and domains)
         for domain in domains:
             require(isinstance(domain,str))
+            if stage != "shortlist":
+                db.execute("DELETE FROM outbox WHERE domain=? AND reported IS NULL",(domain,))
             require(db.execute("UPDATE companies SET stage=? WHERE domain=?", (stage,domain)).rowcount == 1)
         name = db.execute("SELECT name FROM companies WHERE domain=?", (domains[0],)).fetchone()[0]
         return STAGES[stage]+" · "+(name if len(domains)==1 else f"{len(domains)} prospects")
@@ -92,6 +119,8 @@ def change(db, action):
     rule = SCHEMA["properties"]["items"]["items"]["properties"]["draft"]
     require(isinstance(domain,str) and Draft202012Validator(rule).is_valid(draft)
             and draft["subject"].strip() and draft["body"].strip())
+    require(not db.execute("SELECT 1 FROM outbox WHERE domain=? AND reported IS NOT NULL",(domain,)).fetchone())
+    db.execute("DELETE FROM outbox WHERE domain=?", (domain,))
     require(db.execute("UPDATE companies SET draft=? WHERE domain=?", (json.dumps(draft),domain)).rowcount == 1)
     return "Draft saved · "+domain
 
