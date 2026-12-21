@@ -1,4 +1,5 @@
 import { Spectre, Launcher } from "./Spectre";
+import { SpectreKeySettings } from "./SpectreKeySettings";
 import { Conversations } from "./Conversations";
 import { Research } from "./Research";
 import { migrateReview } from "./store";
@@ -1255,6 +1256,7 @@ function App({ initial }: { initial: State }) {
           {overlay === "Preferences" && (
             <>
               <h2>Workspace</h2>
+              {connected && <SpectreKeySettings />}
               <h4>Overview illustration</h4>
               <div className="options">
                 {scenes.map((title, i) => (
