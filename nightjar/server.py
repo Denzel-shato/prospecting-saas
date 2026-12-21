@@ -297,13 +297,18 @@ def test_spectre_key():
         with urlopen(req, timeout=12, context=ssl.create_default_context(cafile=certifi.where())):
             return {"connected": True}
     except HTTPError as error:
+        # Do not echo upstream response bodies: they can contain request details.
         if error.code in (400, 401, 403):
-            raise HTTPException(403, "Gemini rejected the key or model access.") from None
+            raise HTTPException(403, "Gemini rejected the API key or access to model " + model + " (HTTP " + str(error.code) + ").") from None
+        if error.code == 404:
+            raise HTTPException(502, "Gemini model " + model + " was not found or does not support generateContent (HTTP 404). Check SPECTRE_MODEL.") from None
         if error.code == 429:
-            raise HTTPException(429, "Gemini quota reached.") from None
-        raise HTTPException(502, "Gemini connection failed.") from None
-    except OSError:
-        raise HTTPException(502, "Could not reach Gemini.") from None
+            raise HTTPException(429, "Gemini quota or rate limit reached (HTTP 429).") from None
+        if error.code in (500, 502, 503, 504):
+            raise HTTPException(502, "Gemini service returned HTTP " + str(error.code) + ". Try again shortly.") from None
+        raise HTTPException(502, "Gemini returned HTTP " + str(error.code) + " for model " + model + ".") from None
+    except OSError as error:
+        raise HTTPException(502, "Gemini network connection failed (" + type(error).__name__ + ").") from None
 
 @app.post("/api/spectre/live")
 def live_token():
