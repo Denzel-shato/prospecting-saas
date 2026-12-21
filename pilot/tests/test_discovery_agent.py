@@ -297,3 +297,52 @@ class ResolutionTests(unittest.TestCase):
         self.assertEqual(result["status"],"manual_review")
         self.assertEqual(fetch.calls,[p["url"] for p in self.pages])
         self.assertEqual([c.args[0] for c in send.call_args_list],["gemini"]*3)
+
+    def test_unlabelled_admission_stops_before_prompt_or_network(self):
+        from scripts.discovery_agent import resolve_cli
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            path=root/"pilot.json"
+            text="[01:24] Introducing Jane Rivera.\n[20:52] "+QUOTE
+            path.write_text(json.dumps(dict(
+                pages=[dict(id=15,url=ROOT,title="Podcast",text=text)],
+                holds=[dict(id=15,url=ROOT,status="identity_unresolved",quote=QUOTE)])))
+            model=Researcher(root,"","",Mock())
+            model.log=[dict(provider="gemini")]*47
+            args=SimpleNamespace(resolve=15,seed=[],live=True)
+            with patch("builtins.input",side_effect=AssertionError),patch(
+                    "scripts.discovery_agent.getpass",side_effect=AssertionError):
+                resolve_cli(args,root,path,model,set())
+            model.send.assert_not_called()
+
+    @patch("scripts.field_trial.time.sleep")
+    def test_lookup_503_preserves_two_remaining_attempts(self,sleep):
+        from scripts.discovery_agent import resolve
+        state=dict(start=45,attempted=[],pages=[],links={},seeds=[])
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            model=Researcher(root,"mock","",Mock(side_effect=ResearchUnavailable("gemini HTTP 503.")))
+            model.log=[dict(provider="gemini")]*45
+            with self.assertRaisesRegex(ResearchUnavailable,"Speaker lookup"):
+                resolve(model,Mock(),self.src,root/"case.json",state,set(),self.today)
+            self.assertEqual(model.count("gemini"),46)
+            sleep.assert_not_called()
+
+    def test_one_attempt_is_only_used_to_review_grounded_evidence(self):
+        from scripts.discovery_agent import resolve
+        from tests.test_live_research import Fetch
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            state=dict(start=45,attempted=[],pages=[],links={},seeds=[])
+            model=Researcher(root,"mock","",Mock(return_value=gem(self.answer)))
+            model.log=[dict(provider="gemini")]*47
+            fetch=Fetch({p["url"]:"<p>"+p["text"]+"</p>" for p in self.pages})
+            with self.assertRaisesRegex(ResearchUnavailable,"reserved"):
+                resolve(model,fetch,self.src,root/"case.json",state,set(),self.today)
+            model.send.assert_not_called()
+            state["seeds"]=[p["url"] for p in self.pages]
+            result=resolve(model,fetch,self.src,root/"case.json",state,set(),self.today)
+            self.assertEqual(result["status"],"manual_review")
+            self.assertEqual(model.count("gemini"),48)
+            model.send.assert_called_once()
