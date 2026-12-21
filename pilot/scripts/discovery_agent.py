@@ -441,6 +441,188 @@ def inspect_saved(root,path):
     return dest
 
 
+# Run only on saved interview evidence. Model-suggested URLs are leads, never proof.
+TRACE = obj(speaker=S,mention=S,sites=array(S))
+TRACE_TASK = """Identify a possible speaker from the introduction and surrounding turns.
+Return their full name and an exact excerpt mentioning that name. Consider hosts as well
+as guests. A roster is not proof of who spoke. Suggest at most two public HTTPS URLs
+for official company bios or homepages for that person. No directories, emails or
+query strings. Use empty fields if uncertain. Do not use the publisher as employer."""
+FIND_PROOF = obj(links=array(I))
+DECISION = obj(company=S,affiliation=I,bio=S,attribution=S,update=I,quote=S,
+               date_text=S,date_iso=S,state=choices("ongoing","resolved","unclear"),reason=S)
+DECIDE = """Assess this specific admission. Return only direct evidence.
+company: exact name on the official page. affiliation: page ID. bio: verbatim
+passage tying the full speaker name to that company and their role, including both names.
+attribution: exact transcript passage containing the full speaker name AND the admission
+in the same labelled turn. Leave empty for unlabelled dialogue. An introduction, similar
+growth or a matching role cannot establish who spoke.
+Find the latest explicit update about the same workflow at this company. Actively seek
+fixes and conflicting evidence. A job description, generic software use or silence cannot
+prove continuing harm. For ongoing require current repeated harm from that same issue.
+Return update page ID, exact quote, its printed publication date as date_text and ISO
+YYYY-MM-DD as date_iso. Never use retrieval dates. Use 0 or empty strings when unknown.
+Explain gaps briefly. Use unclear if conflicting or insufficient."""
+
+
+def transcript(report,source_id):
+    holds = [x for x in report["holds"] if (source_id==0 or x.get("id")==source_id) and x["status"]=="identity_unresolved"]
+    require(len(holds)==1,"Select one unresolved source ID from the saved report.")
+    item = holds[0]
+    src = next((p for p in report["pages"] if p["id"]==source_id and p["url"]==item["url"]),None)
+    require(src and public_url(src["url"]) and item["quote"] in src["text"],"Missing original admission.")
+    text = src["text"]
+    start = text.index(item["quote"])
+    return dict(url=src["url"],title=src["title"],date=src.get("date"),quote=item["quote"],
+                opening=text[:5000],context=text[max(0,start-2200):start+2300],ending=text[-900:])
+
+
+def resolution_verdict(source,speaker,pages,decision,today):
+    from datetime import date
+    def cited(key):
+        i = decision.get(key)
+        return next((p for p in pages if type(i)==int and p["id"]==i),None)
+    bio,update = cited("affiliation"),cited("update")
+    name,excerpt,turn,quote,stamp = (decision.get(k) for k in
+        ("company","bio","attribution","quote","date_text"))
+    result = dict(status="identity_unresolved",speaker_hypothesis=speaker,domain=None,
+                  speaker_confirmed=False,current_status="unverified",
+                  source=source["url"],reason=decision.get("reason",""))
+    if not (bio and public_url(bio["url"]) and public_url(bio["url"])!=public_url(source["url"])
+            and isinstance(excerpt,str) and 15<=len(excerpt)<=750 and excerpt in bio["text"]
+            and isinstance(name,str) and len(name.strip())>=3 and name in excerpt and speaker in excerpt):
+        return result
+    result.update(affiliation=dict(company=name,url=bio["url"],quote=excerpt))
+    if (isinstance(turn,str) and turn in source["context"] and source["quote"] in turn
+            and re.match(r"^"+re.escape(speaker)+r"\s*[:–—-]\s*",turn)
+            and not re.search(r"\n\s*(?:\[\d|[^\n:]{1,70}:)",turn)):
+        result.update(status="current_status_unverified",attribution=turn,speaker_confirmed=True)
+    if not (update and public_url(update["url"])==public_url(bio["url"])
+            and isinstance(quote,str) and 30<=len(quote)<=750 and quote in update["text"]
+            and isinstance(stamp,str) and stamp and stamp in update["text"]):
+        return result
+    try:
+        published = date.fromisoformat(decision["date_iso"])
+    except (KeyError,ValueError,TypeError):
+        return result
+    dates = {published.isoformat(),published.strftime("%B %d, %Y"),published.strftime("%d %B %Y"),
+             published.strftime("%b %d, %Y"),published.strftime("%d %b %Y")}
+    if re.sub(r"\b0(?=\d\b)","",stamp) not in {re.sub(r"\b0(?=\d\b)","",d) for d in dates}:
+        return result
+    if not re.search(r"(?<!\d)"+re.escape(stamp)+r"(?!\d)",update["text"]):
+        return result
+    if abs(update["text"].index(stamp)-update["text"].index(quote))>1500:
+        return result
+    result.update(update=dict(url=update["url"],quote=quote,date=published.isoformat()))
+    # Conservative pilot window for a timely company update.
+    if not 0<=(today-published).days<=180:
+        return result
+    original = str(source.get("date",""))[:10]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}",original) and published.isoformat()<original:
+        return result
+    if decision.get("state")=="resolved":
+        result["status"]="resolved"
+    elif decision.get("state")=="ongoing":
+        result.update(current_status="ongoing")
+        if result["speaker_confirmed"]:
+            result.update(status="manual_review",domain=public_url(bio["url"]))
+    return result
+
+
+def resolve(model,fetcher,source,checkpoint,state,excluded,today):
+    from vm1.problem_first import page
+    model.ceiling = min(state["start"]+3,MAX_MODEL)
+    model.reserve_review = True
+    if "trace" not in state:
+        state["trace"] = ask(model,BACKUP,TRACE,TRACE_TASK,source=source)
+        save(checkpoint,state)
+    trace = state["trace"]
+    speaker,mention = trace.get("speaker"),trace.get("mention")
+    require(isinstance(speaker,str) and len(speaker.split())>=2 and isinstance(mention,str)
+            and speaker in mention and any(mention in source[k] for k in ("opening","context","ending")),
+            "No grounded speaker hypothesis. Original finding remains on hold.")
+    pages,links = state["pages"],state["links"]
+    publisher = public_url(source["url"])
+    def read(url):
+        domain = public_url(url)
+        if (not domain or domain==publisher or domain in excluded or url in state["attempted"]
+                or len(state["attempted"])>=6):
+            return
+        state["attempted"].append(url)
+        snap = page(fetcher,url,domain)
+        if snap and public_url(snap.url)==domain and not any(p["url"]==snap.url for p in pages):
+            body = "\n".join([snap.page.title]+[b for i,b in enumerate(snap.page.blocks)
+                if not snap.page.ctx_at(i) & {"nav","footer","aside"}])
+            pages.append(dict(id=len(pages)+1,url=snap.url,text=body[:6500]))
+            for link,label in snap.page.links:
+                if public_url(link)==domain and link not in links and link not in state["attempted"]:
+                    links[link]=label[:60]
+        save(checkpoint,state)
+    sites = trace.get("sites")
+    # Treat guessed domains only as starting points. Follow paths from real links.
+    roots = ["https://"+public_url(u)+"/" for u in sites[:2] if public_url(u)] if isinstance(sites,list) else []
+    for url in state["seeds"]+roots:
+        read(url)
+    if "follow" not in state:
+        options = [u for u in links if u not in state["attempted"]][:90]
+        picks = []
+        if options and model.ceiling-model.count("gemini")>=2 and len(state["attempted"])<6:
+            reply = ask(model,BACKUP,FIND_PROOF,
+                "Pick up to three link IDs for the person's biography and newer operations, "
+                "integration, or implementation updates. Seek evidence of resolution.",
+                speaker=speaker,admission=source["quote"],links=[
+                    dict(id=i,url=u,title=links[u]) for i,u in enumerate(options,1)])
+            ids = reply.get("links")
+            if isinstance(ids,list):
+                picks = [options[i-1] for i in ids[:3] if type(i)==int and 1<=i<=len(options)]
+        state["follow"] = picks
+        save(checkpoint,state)
+    for url in state["follow"]:
+        read(url)
+    if pages:
+        decision = ask(model,BACKUP,DECISION,DECIDE,speaker=speaker,source=source,pages=pages)
+    else:
+        decision = dict(reason="No accessible official evidence.")
+    state["result"] = resolution_verdict(source,speaker,pages,decision,today)
+    state["checked_on"] = today.isoformat()
+    save(checkpoint,state)
+    return state["result"]
+
+
+def resolve_cli(args,phase,path,model,excluded):
+    from datetime import date
+    from vm1.scan_metrics import ObservedFetcher
+    require(path.is_file(),"No saved report for this mode.")
+    source = transcript(json.loads(path.read_text()),args.resolve)
+    require(len(args.seed)<=2 and all(public_url(u) for u in args.seed),"Supply up to two public HTTPS pages.")
+    target = phase/("resolution-"+digest([source,args.seed])[:20]+".json")
+    state = json.loads(target.read_text()) if target.exists() else dict(
+        start=model.count("gemini"),attempted=[],pages=[],links={},seeds=args.seed,source=source)
+    print("Resolution report",target.resolve())
+    if "result" in state:
+        print("Saved assessment as of",state.get("checked_on","unknown"))
+        print(json.dumps(state["result"],indent=2))
+        return
+    available = min(MAX_MODEL,state["start"]+3)-model.count("gemini")
+    require(available>0 and model.count("gemini")>=state["start"],"Check resolution attempt limit or ledger.")
+    print("Up to",available,"Gemini attempts, six public pages, zero Exa searches.")
+    if not args.live:
+        return
+    require(sys.stdin.isatty(),"Use an interactive Terminal.")
+    if input("Check this admission? Type YES: ")!="YES":
+        return
+    try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except ImportError:
+        pass
+    model.keys["gemini"] = getpass("Free-tier Gemini key: ").strip()
+    require(model.keys["gemini"],"Missing key")
+    save(target,state)
+    result = resolve(model,ObservedFetcher(timeout=10),source,target,state,excluded,date.today())
+    print(json.dumps(result,indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -448,6 +630,8 @@ def main():
     mode.add_argument("--live",action="store_true")
     mode.add_argument("--review",action="store_true",help="Record manual decisions offline")
     parser.add_argument("--replay",action="store_true",help="Use the saved pilot pages only. With --live, allow up to 3 Gemini attempts and zero searches.")
+    parser.add_argument("--resolve",type=int,nargs="?",const=0,metavar="SOURCE_ID",help="Investigate a saved interview. Auto-select when only one is unresolved.")
+    parser.add_argument("--seed",action="append",default=[],help="Optional public company page for --resolve")
     parser.add_argument("--run",default="pilot",help="Separate checkpoint for a new research brief")
     parser.add_argument("--searches",type=int,choices=[1,2],default=2)
     args = parser.parse_args()
@@ -458,6 +642,8 @@ def main():
     original = path
     if args.replay:
         path = phase/f"discovery-replay-{args.run}.json"
+    require(not args.seed or args.resolve is not None,"Use --seed with --resolve.")
+    require(args.resolve is None or not (args.review or args.inspect),"Choose one mode.")
     if args.inspect:
         inspect_saved(ROOT,path)
         return
@@ -472,6 +658,8 @@ def main():
         if excluded.exists():
             exa.excluded.update(canonical_domain(x.strip()) for x in excluded.read_text().splitlines() if x.strip())
             require(None not in exa.excluded,"Invalid exclusion.")
+        if args.resolve is not None:
+            return resolve_cli(args,phase,path,model,exa.excluded)
         r = json.loads(path.read_text()) if path.exists() else dict(
             limit=min(args.searches,MAX_EXA-exa.count("exa")),history=[],queries=[],pages=[],candidates=[],expand=[],done=False,
             start=model.count("gemini"),initial_exa=exa.count("exa"))
