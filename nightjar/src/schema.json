@@ -1,0 +1,258 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "batch_id",
+    "research_date",
+    "researcher",
+    "history_check",
+    "items"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "batch_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "research_date": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "format": "date"
+    },
+    "researcher": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "history_check": {
+      "enum": [
+        "partial",
+        "complete",
+        "unavailable"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "company",
+          "domain",
+          "country",
+          "stage",
+          "problem",
+          "evidence",
+          "contact",
+          "opportunity",
+          "draft"
+        ],
+        "properties": {
+          "company": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?:[a-z0-9-]+\\.)+[a-z]{2,}$"
+          },
+          "country": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "stage": {
+            "enum": [
+              "review",
+              "hold"
+            ]
+          },
+          "problem": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "quote",
+              "url",
+              "period",
+              "consequence",
+              "scale"
+            ],
+            "properties": {
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "maxLength": 240
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^https://[^\\s]+$",
+                "format": "uri"
+              },
+              "period": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "consequence": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "scale": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "contact": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "role",
+              "role_url",
+              "email",
+              "email_url",
+              "route",
+              "status"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "role_url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^https://[^\\s]+$",
+                "format": "uri"
+              },
+              "email": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "format": "email"
+              },
+              "email_url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^https://[^\\s]+$",
+                "format": "uri"
+              },
+              "route": {
+                "enum": [
+                  "direct",
+                  "shared"
+                ]
+              },
+              "status": {
+                "const": "published_unverified"
+              }
+            }
+          },
+          "opportunity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "hypothesis",
+              "lower_cost_option",
+              "caveat",
+              "check"
+            ],
+            "properties": {
+              "hypothesis": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "lower_cost_option": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "caveat": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "draft": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "subject",
+              "body"
+            ],
+            "properties": {
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\r\\n]+$",
+                "maxLength": 100
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "maxLength": 1500
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "contact": {
+                  "properties": {
+                    "route": {
+                      "const": "shared"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "stage": {
+                  "const": "hold"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Denzel Shato • research intake v1.0 — unsent drafts only"
+}

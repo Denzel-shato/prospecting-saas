@@ -1,0 +1,143 @@
+"""Single-user Nightjar. Serve only on loopback. No mail or provider integration."""
+import json
+import os
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from jsonschema import Draft202012Validator, FormatChecker
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+ROOT = Path(__file__).resolve().parent
+DB = Path(os.getenv("NIGHTJAR_DB", Path.home() / ".nightjar" / "workspace.sqlite3"))
+SCHEMA = json.loads((ROOT / "src/schema.json").read_text())
+CHECK = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
+STAGES = {"review": "To review", "hold": "On hold", "shortlist": "Shortlisted", "rejected": "Rejected"}
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+@app.middleware("http")
+async def privacy(request: Request, call_next):
+    if request.method != "GET" and (
+        request.headers.get("origin") != str(request.base_url).rstrip("/")
+        or request.headers.get("content-type") != "application/json"
+    ):
+        return JSONResponse({"error": "Local app required"}, status_code=403)
+    response = await call_next(request)
+    response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                             "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
+    return response
+
+
+def connect():
+    DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(DB, timeout=5)
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, original TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS companies(
+            domain TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL COLLATE NOCASE,
+            batch TEXT NOT NULL REFERENCES batches(id), name TEXT NOT NULL,
+            stage TEXT NOT NULL, draft TEXT);
+        CREATE TABLE IF NOT EXISTS activity(
+            rev INTEGER PRIMARY KEY, label TEXT NOT NULL, time TEXT NOT NULL, action TEXT NOT NULL);
+    """)
+    return db
+
+
+def snapshot(db):
+    log = db.execute("SELECT rev,label,time FROM activity ORDER BY rev DESC").fetchall()
+    edits = {}
+    for domain, stage, draft in db.execute("SELECT domain,stage,draft FROM companies"):
+        edits[domain] = {"stage": stage}
+        if draft:
+            edits[domain]["draft"] = json.loads(draft)
+    return dict(rev=log[0][0] if log else 0, edits=edits,
+                batches=[json.loads(b) for b, in db.execute("SELECT original FROM batches ORDER BY rowid DESC")],
+                activity=[dict(label=l,time=t) for _,l,t in log])
+
+
+def require(ok):
+    if not ok:
+        raise HTTPException(422, "Invalid workspace action")
+
+
+def change(db, action):
+    require(isinstance(action, dict))
+    kind = action.get("kind")
+    if kind == "import":
+        batch = action.get("batch")
+        require(CHECK.is_valid(batch) and batch["items"])
+        db.execute("INSERT INTO batches VALUES(?,?)", (batch["batch_id"], json.dumps(batch)))
+        for item in batch["items"]:
+            require(not item["domain"].startswith("www."))
+            db.execute("INSERT INTO companies VALUES(?,?,?,?,?,NULL)",
+                       (item["domain"], item["contact"]["email"], batch["batch_id"], item["company"], item["stage"]))
+        return f"Imported {len(batch['items'])} prospects"
+    if kind == "review":
+        domains, stage = action.get("domains"), action.get("stage")
+        require(isinstance(stage,str) and stage in STAGES and isinstance(domains,list) and domains)
+        for domain in domains:
+            require(isinstance(domain,str))
+            require(db.execute("UPDATE companies SET stage=? WHERE domain=?", (stage,domain)).rowcount == 1)
+        name = db.execute("SELECT name FROM companies WHERE domain=?", (domains[0],)).fetchone()[0]
+        return STAGES[stage]+" · "+(name if len(domains)==1 else f"{len(domains)} prospects")
+    require(kind == "draft")
+    draft, domain = action.get("draft"), action.get("domain")
+    rule = SCHEMA["properties"]["items"]["items"]["properties"]["draft"]
+    require(isinstance(domain,str) and Draft202012Validator(rule).is_valid(draft)
+            and draft["subject"].strip() and draft["body"].strip())
+    require(db.execute("UPDATE companies SET draft=? WHERE domain=?", (json.dumps(draft),domain)).rowcount == 1)
+    return "Draft saved · "+domain
+
+
+def write(data):
+    require(isinstance(data,dict) and type(data.get("rev")) is int)
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if data["rev"] != db.execute("SELECT coalesce(max(rev),0) FROM activity").fetchone()[0]:
+            raise HTTPException(409, "Reload workspace")
+        try:
+            label = change(db, data.get("action"))
+        except sqlite3.IntegrityError:
+            raise HTTPException(422, "Duplicate batch, email or domain") from None
+        db.execute("INSERT INTO activity(label,time,action) VALUES(?,?,?)",
+                   (label,datetime.now(timezone.utc).isoformat(),json.dumps(data["action"])))
+        return snapshot(db)
+
+
+@app.get("/api/workspace")
+def read():
+    with closing(connect()) as db, db:
+        db.execute("BEGIN")
+        return snapshot(db)
+
+
+@app.post("/api/workspace")
+async def update(request: Request):
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body)>2_100_000:
+            raise HTTPException(413)
+    try:
+        data=json.loads(body)
+    except (ValueError,RecursionError):
+        raise HTTPException(400) from None
+    return await run_in_threadpool(write,data)
+
+
+@app.get("/",response_class=HTMLResponse)
+def home():
+    return (ROOT/"dist/index.html").read_text().replace("<head>",'<head><meta name="nightjar-server" content="1">',1)
+
+
+if __name__ == "__main__":
+    import uvicorn
+    os.umask(0o077)
+    uvicorn.run(app, host="127.0.0.1", port=8765)
