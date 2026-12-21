@@ -240,6 +240,20 @@ class ResolutionTests(unittest.TestCase):
                          update=2,quote=self.update,date_text="October 5, 2026",date_iso="2026-10-05",
                          state="ongoing",reason="Recurring delay")
 
+    def test_auto_resolve_uses_selected_source_and_preserves_evidence_checks(self):
+        from scripts.discovery_agent import transcript
+        source=dict(self.src,id=15,title="Interview",text=self.turn)
+        hold=dict(id=15,url=ROOT,quote=QUOTE,status="identity_unresolved")
+        report=dict(pages=[source],holds=[hold])
+        self.assertEqual(transcript(report,0),transcript(report,15))
+        for change in (dict(id=16),dict(url="https://other.example/"),dict(quote="fabricated")):
+            with self.assertRaises(ResearchUnavailable):
+                transcript(dict(report,holds=[dict(hold,**change)]),0)
+        report["holds"].append(dict(hold,id=16))
+        with self.assertRaises(ResearchUnavailable):
+            transcript(report,0)
+        self.assertEqual(transcript(report,15)["quote"],QUOTE)
+
     def verdict(self,**changes):
         from scripts.discovery_agent import resolution_verdict
         return resolution_verdict(self.src,self.speaker,self.pages,dict(self.answer,**changes),self.today)
