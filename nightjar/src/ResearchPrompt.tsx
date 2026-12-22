@@ -26,11 +26,14 @@ function localHistory(state: State): History {
 }
 export function ResearchPrompt({ state }: { state: State }) {
   const [size, setSize] = useState(() =>
-    localStorage.getItem("pr.researchCount") === "10" ? 10 : 20,
+    {
+      const stored = Number(localStorage.getItem("pr.researchCount"));
+      return Number.isInteger(stored) && stored >= 1 && stored <= 20 ? stored : 10;
+    },
   );
   const [history, setHistory] = useState(() => localHistory(state));
   const [loading, wait] = useState(connected),
-    [includeEmail, include] = useState(true),
+    [copying, setCopying] = useState(false),
     [message, note] = useState("");
   useEffect(() => {
     if (!connected) return;
@@ -59,53 +62,40 @@ export function ResearchPrompt({ state }: { state: State }) {
       });
     return () => controller.abort();
   }, [state]);
-  const prompt = template.replaceAll("[BATCH_SIZE]", String(size)).replace(
+  const buildPrompt = (current: History) => template.replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
     JSON.stringify(
       {
-        history_coverage:
-          "partial — records available to ProspectR; separately verify any earlier outreach",
-        excluded_domains: history.domains,
-        excluded_work_emails: includeEmail ? history.emails : [],
+        history_coverage: "partial — separately verify earlier outreach",
+        delivery_ledger_included: current.ledger,
+        warning: current.warning || undefined,
+        excluded_domains: current.domains,
+        excluded_work_emails: current.emails,
       },
       null,
       2,
     ),
   );
+  const prompt = buildPrompt(history);
   return (
     <>
       <h2>Research prompt</h2>
       <label>
-        Target per batch{" "}
-        <select
-          aria-label="Target per batch"
-          value={size}
+        Target per batch: <strong>{size} prospects</strong>{" "}
+        <input type="range" min={1} max={20} step={1}
+          aria-label="Target per batch" value={size} disabled={copying}
           onChange={(e) => {
             const count = Number(e.target.value);
             setSize(count);
             localStorage.setItem("pr.researchCount", String(count));
             note("");
-          }}
-        >
-          <option value={10}>10 prospects</option>
-          <option value={20}>20 prospects</option>
-        </select>
+          }} />
+        <small>1–20</small>
       </label>
       <p>
         <strong>{history.domains.length} excluded domains</strong> ·{" "}
         {history.sent} recorded sends · {history.emails.length} known addresses.
       </p>
-      <label>
-        <input
-          type="checkbox"
-          checked={includeEmail}
-          onChange={(e) => {
-            include(e.target.checked);
-            note("");
-          }}
-        />{" "}
-        Include known email addresses to avoid repeat contacts
-      </label>
       <p>
         {history.warning ||
           (history.ledger
@@ -123,18 +113,35 @@ export function ResearchPrompt({ state }: { state: State }) {
       />
       <button
         className="primary"
-        disabled={loading}
+        disabled={loading || copying}
         onClick={async () => {
+          setCopying(true);
+          note("");
           try {
-            await navigator.clipboard.writeText(prompt);
-            note("Copied");
-          } catch {
-            note("Select the text and use Copy.");
+            let current = localHistory(state);
+            if (connected) {
+              const response = await fetch("/api/research/exclusions", { cache: "no-store" });
+              if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
+              current = await response.json() as History;
+              setHistory(current);
+              if (current.warning) throw Error(current.warning);
+            }
+            setHistory(current);
+            try {
+              await navigator.clipboard.writeText(buildPrompt(current));
+              note("Copied");
+            } catch {
+              note("History refreshed. Select the updated text and use Copy.");
+            }
+          } catch (error) {
+            note(error instanceof Error ? error.message : "Could not refresh history.");
+          } finally {
+            setCopying(false);
           }
         }}
       >
         <Clipboard />
-        {loading ? "Refreshing history…" : "Copy prompt"}
+        {loading || copying ? "Refreshing history…" : "Copy research prompt"}
       </button>
       <small role="status">{message}</small>
     </>
