@@ -596,14 +596,26 @@ def inbox_action(data: dict):
 
 
 @app.get("/api/mail/callback")
-def inbox_callback(state: str="", code: str=""):
+def inbox_callback(state: str="", code: str="", error: str=""):
+    from html import escape
+    from urllib.error import HTTPError
+    target = os.getenv("PROSPECTR_FRONTEND_URL", "").rstrip("/") + "/#conversations"
+    link = '<p><a href="' + escape(target, quote=True) + '">Back to ProspectR</a></p>'
     try:
+        if error:
+            raise HTTPException(400, "Google did not grant inbox permission.")
         mail.authorize(QUEUE,mail.token_path(DB),state,code)
     except HTTPException as e:
-        return HTMLResponse("<p>"+str(e.detail)+"</p><a href='/#conversations'>Back to ProspectR</a>",400)
-    except Exception:
-        return HTMLResponse("<p>Inbox connection failed. Your sender is unchanged.</p><a href='/#conversations'>Back to ProspectR</a>",400)
-    return RedirectResponse("/#conversations",303)
+        logging.warning("Inbox authorization rejected: %s", e.detail)
+        return HTMLResponse("<p>"+escape(str(e.detail))+"</p>"+link,400)
+    except HTTPError as e:
+        logging.warning("Inbox authorization upstream HTTP %s", e.code)
+        return HTMLResponse("<p>Google inbox authorization failed (HTTP "+str(e.code)+"). Your sender is unchanged.</p>"+link,400)
+    except Exception as e:
+        logging.warning("Inbox authorization failed: %s", type(e).__name__)
+        return HTMLResponse("<p>Inbox connection failed. Your sender is unchanged.</p>"+link,400)
+    logging.info("Inbox authorization saved.")
+    return HTMLResponse("<p>Gmail inbox connected successfully.</p>"+link)
 
 
 @app.post("/api/owner-check")
@@ -613,6 +625,8 @@ def owner_check(confirmation: dict):
 
 @app.get("/",response_class=HTMLResponse)
 def home():
+    if not (ROOT/"dist/index.html").is_file():
+        return HTMLResponse("<p>ProspectR API is running. Open the frontend to continue.</p>")
     return (ROOT/"dist/index.html").read_text().replace("<head>",'<head><meta name="nightjar-server" content="1">',1)
 
 
