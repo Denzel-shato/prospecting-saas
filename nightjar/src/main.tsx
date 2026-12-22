@@ -1328,6 +1328,27 @@ function App({ initial }: { initial: State }) {
           {overlay === "Preferences" && (
             <>
               <h2>Workspace</h2>
+              {connected && (
+                <button
+                  className="outline"
+                  onClick={async () => {
+                    try {
+                      const response = await fetch("/api/auth/logout", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        credentials: "same-origin",
+                        body: "{}",
+                      });
+                      if (!response.ok) throw new Error("Sign-out failed.");
+                      location.reload();
+                    } catch (error) {
+                      alert((error as Error).message);
+                    }
+                  }}
+                >
+                  Sign out
+                </button>
+              )}
               {connected && <SpectreKeySettings />}
               <h4>Overview illustration</h4>
               <div className="options">
