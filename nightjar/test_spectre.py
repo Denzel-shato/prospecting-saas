@@ -9,6 +9,50 @@ from test_server import example
 
 
 class Spectre(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        saved = patch.object(server, "SPECTRE_KEY_FILE", Path(folder.name) / "unused")
+        saved.start()
+        self.addCleanup(saved.stop)
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY":"mock", "SPECTRE_MODEL":"gemini-2.5-flash-lite"})
+    @patch("urllib.request.urlopen")
+    def test_probe_recovers_from_legacy_404(self, send):
+        from urllib.error import HTTPError
+        send.side_effect = [HTTPError("test",404,"missing",{},None),
+                            io.BytesIO(b'{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}')]
+        result = server.test_spectre_key()
+        self.assertEqual(result, {"connected": True, "model": "gemini-3.5-flash-lite"})
+        self.assertEqual(send.call_count, 2)
+        for call in send.call_args_list:
+            self.assertTrue(call.args[0].full_url.endswith(":generateContent"))
+            self.assertNotIn(b"workspace", call.args[0].data)
+
+    @patch.dict("os.environ", {"SPECTRE_MODEL":""})
+    @patch("urllib.request.urlopen")
+    def test_discovers_alternate_and_excludes_audio(self, send):
+        from urllib.error import HTTPError
+        models=[dict(name="models/"+m, supportedGenerationMethods=["generateContent"])
+                for m in ("gemini-3.5-flash-lite","gemini-3.5-flash-native-audio","gemini-3.8-flash")]
+        send.side_effect = [HTTPError("test",404,"missing",{},None),
+                            io.BytesIO(json.dumps({"models":models}).encode()),
+                            io.BytesIO(b'{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}')]
+        self.assertEqual(server.gemini_text("mock",{}), {"answer":"Hi","model":"gemini-3.8-flash"})
+
+    @patch("urllib.request.urlopen")
+    def test_no_retry_for_quota_or_permissions(self, send):
+        from urllib.error import HTTPError
+        for code in (403,429):
+            send.reset_mock()
+            send.side_effect = HTTPError("test",code,"denied",{},None)
+            with self.assertRaises(HTTPException) as exc:
+                server.gemini_text("mock",{})
+            self.assertEqual(exc.exception.status_code,code)
+            self.assertEqual(send.call_count,1)
+
     @patch.dict("os.environ", {"GEMINI_API_KEY": "", "SPECTRE_MODEL": ""})
     @patch("urllib.request.urlopen")
     def test_disabled_by_default(self, send):
@@ -27,7 +71,7 @@ class Spectre(unittest.TestCase):
         snapshot.return_value = dict(edits={}, batches=[dict(items=[row])])
         send.return_value = io.BytesIO(b'{"candidates":[{"content":{"parts":[{"text":"Brief"}]}}]}')
         result = server.spectre(dict(domain=row["domain"], question="What is the risk?"))
-        self.assertEqual(result, {"answer": "Brief"})
+        self.assertEqual(result, {"answer": "Brief", "model": "gemini-test"})
         data = send.call_args.args[0].data.decode()
         for private in ("secret@example.org", "unpublished", "mock-key"):
             self.assertNotIn(private, data)

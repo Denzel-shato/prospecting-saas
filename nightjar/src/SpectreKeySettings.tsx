@@ -23,7 +23,7 @@ export function SpectreKeySettings() {
       });
       const result = await response.json();
       if (!response.ok) throw Error(typeof result.detail === "string" ? result.detail : "Request failed");
-      if (path.endsWith("/test")) setMessage("Gemini connection successful.");
+      if (path.endsWith("/test")) setMessage("Text generation succeeded with " + result.model + ".");
       else { setStatus(result); setKey(""); setMessage(path.endsWith("/remove") ? "Saved key removed." : "Gemini key saved on this Mac."); }
     } catch (error) { setMessage((error as Error).message); }
     finally { setBusy(false); }
@@ -39,7 +39,7 @@ export function SpectreKeySettings() {
       <button className="outline" disabled={busy || !key.trim()}
         onClick={() => action("/api/spectre/key", { api_key: key.trim() })}>Save key</button>
       <button className="outline" disabled={busy}
-        onClick={() => action("/api/spectre/key/test")}>Test connection</button>
+        onClick={() => action("/api/spectre/key/test")}>Test text chat</button>
       <button className="outline" disabled={busy || !status?.saved}
         onClick={() => { if (confirm("Remove Spectre's saved Gemini key from this Mac?")) action("/api/spectre/key/remove"); }}>Remove saved key</button>
     </div>
