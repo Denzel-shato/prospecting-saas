@@ -1470,14 +1470,60 @@ function App({ initial }: { initial: State }) {
     </div>
   );
 }
-const root = createRoot(document.getElementById("root")!);
-load()
-  .then((s) => root.render(<App initial={s} />))
-  .catch((e) =>
-    root.render(
-      <p style={{ color: "white", padding: 30 }}>
-        ProspectR could not load. {e.message} Open the file in a browser with
-        local storage enabled.
-      </p>,
-    ),
+function Login({ onLogin }: { onLogin: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ password }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Sign-in failed.");
+      setPassword("");
+      onLogin();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "#10100f", color: "#f4f0e8", fontFamily: "inherit" }}>
+      <form onSubmit={submit} style={{ width: "min(100%, 390px)", padding: 32, border: "1px solid #38352f", borderRadius: 18, background: "#191816", boxShadow: "0 24px 80px #0008" }}>
+        <div style={{ letterSpacing: ".22em", fontSize: 11, color: "#c5a878", marginBottom: 14 }}>PRIVATE WORKSPACE</div>
+        <h1 style={{ fontSize: 32, margin: "0 0 8px" }}>ProspectR</h1>
+        <p style={{ color: "#aaa49a", margin: "0 0 28px", lineHeight: 1.6 }}>Sign in to continue to your workspace.</p>
+        <label htmlFor="owner-password" style={{ display: "block", fontSize: 13, marginBottom: 8 }}>Owner password</label>
+        <input id="owner-password" type="password" autoComplete="current-password" autoFocus value={password} onChange={e => setPassword(e.target.value)} required style={{ boxSizing: "border-box", width: "100%", padding: "13px 14px", borderRadius: 9, border: "1px solid #514b40", background: "#11100f", color: "#fff", fontSize: 16, marginBottom: 16 }} />
+        {error && <p role="alert" style={{ color: "#f0a09a", fontSize: 13 }}>{error}</p>}
+        <button type="submit" disabled={busy || !password} style={{ width: "100%", padding: 13, border: 0, borderRadius: 9, background: "#c5a878", color: "#17130d", fontWeight: 700, cursor: "pointer" }}>{busy ? "Signing in…" : "Sign in"}</button>
+      </form>
+    </main>
   );
+}
+
+const root = createRoot(document.getElementById("root")!);
+async function start() {
+  try {
+    const response = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error("Could not verify your session.");
+    const session = await response.json();
+    if (!session.authenticated) {
+      root.render(<Login onLogin={() => start()} />);
+      return;
+    }
+    const state = await load();
+    root.render(<App initial={state} />);
+  } catch (error) {
+    root.render(<p style={{ color: "white", padding: 30 }}>ProspectR could not load. {(error as Error).message}</p>);
+  }
+}
+start();
