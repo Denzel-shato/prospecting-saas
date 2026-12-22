@@ -292,11 +292,14 @@ export function Spectre(props: Props) {
             page,
           }),
         });
-        if (!res.ok) throw Error();
+        if (!res.ok) {
+          const error = await res.json().catch(() => ({}));
+          throw Error(typeof error.detail === "string" ? error.detail : "Gemini returned HTTP " + res.status);
+        }
         a.text = (await res.json()).answer;
-      } catch {
+      } catch (error) {
         if (id === serial.current)
-          warn("Gemini unavailable. Using local lookup.");
+          warn((error instanceof Error && error.name === "AbortError" ? "Gemini request timed out." : error instanceof Error ? error.message : "Gemini unavailable.") + " Using local lookup.");
       } finally {
         clearTimeout(timeout);
       }
