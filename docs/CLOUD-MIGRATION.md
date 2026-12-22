@@ -57,9 +57,11 @@ Status: preparation branch only. No production deployment or data movement has o
 - Enable exactly one cloud worker only after explicit confirmation.
 - Keep the Mac backup intact for rollback.
 
-## Open decisions / prerequisites
+## Approved configuration
 
-- Confirm the app hostname (proposed: prospectr.denzelshato.com) and API hostname (proposed: prospectr-api.denzelshato.com).
+Owner approved prospectr.denzelshato.com, prospectr-api.denzelshato.com and private single-owner access. Use same-origin Vercel API rewrites as the preferred design; backend must independently authenticate requests. No public deployment until authentication and CSRF tests pass.
+
+## Remaining prerequisites
+
 - Confirm Vercel account/project and whether the intended plan supports the required deployment.
 - Verify Oracle VM resources and existing n8n/Caddy configuration before installing anything.
-- Confirm whether the app should remain single-owner/private (recommended; current app is designed for one owner).
