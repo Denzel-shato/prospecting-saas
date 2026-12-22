@@ -1,3 +1,4 @@
+import { Campaigns } from "./Campaigns";
 import { Spectre, Launcher } from "./Spectre";
 import { SpectreKeySettings } from "./SpectreKeySettings";
 import { Conversations } from "./Conversations";
@@ -8,6 +9,7 @@ import { Mail } from "lucide-react";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChartNoAxesCombined,
   MessagesSquare,
   LayoutGrid,
   Building2,
@@ -70,6 +72,7 @@ const sections = [
   "Outbox",
   "Research inbox",
   "Conversations",
+  "Campaigns",
 ];
 type Overlay =
   | "Import prospects"
@@ -430,6 +433,7 @@ function App({ initial }: { initial: State }) {
   const [intro, setIntro] = useState(
     () => motion && localStorage.getItem("pr.intro") !== "off",
   );
+  const [thread, setThread] = useState("");
   const [spectre, summon] = useState(false);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [welcome, play] = useState(intro);
@@ -554,6 +558,7 @@ function App({ initial }: { initial: State }) {
     if (clean()) show(null);
   }
   function nav(i: number, f = "all", b = "") {
+    setThread("");
     go(i);
     filterBy(f);
     scope(b);
@@ -884,6 +889,7 @@ function App({ initial }: { initial: State }) {
             rows.filter((r) => r.stage === "shortlist" && !r.reported).length,
           )}
           {connected && navItem(8, MessagesSquare)}
+          {connected && navItem(9, ChartNoAxesCombined)}
           <div className="group">Research</div>
           {connected && navItem(7, FileJson)}
           {navItem(4, Layers3)}
@@ -1005,6 +1011,7 @@ function App({ initial }: { initial: State }) {
                     : "Review shortlisted drafts and send manually in Gmail",
                   "Check new research against past outreach before importing",
                   "Track replies, delivery issues and your next conversations",
+                  "Compare outreach results by research batch and review follow-ups",
                 ][page]
               )}
             </div>
@@ -1103,8 +1110,19 @@ function App({ initial }: { initial: State }) {
               {activity(3)}
             </div>
           </div>
+        ) : page === 9 ? (
+          <Campaigns
+            rows={rows}
+            batches={state.batches}
+            browse={(batch) => nav(1, "all", batch)}
+            thread={(domain) => {
+              nav(8);
+              setThread(domain);
+            }}
+          />
         ) : page === 8 ? (
           <Conversations
+            initialDomain={thread}
             revision={state.rev}
             rows={rows}
             outbox={() => nav(6)}

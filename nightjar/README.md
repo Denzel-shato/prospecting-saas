@@ -96,3 +96,11 @@ Choose **Ask Spectre** and tap the mic in Chrome. With Gemini Live selected, the
 Try “Brief me”, “Pull up [company]”, “What evidence do we have?”, “Who replied?” and “Open Outbox”. Live tools share requested results including contact information and company research with Gemini. Use local mode to read drafts or message contents. Gemini text analysis sends the question, current page, stage counts and either selected company research or up to twelve company/problem samples. Avoid sensitive questions and check answers against the original records. Spectre cannot approve, edit, schedule or send outreach.
 
 General chat sends the current question and up to six recent general exchanges to Gemini. A workspace request, disabling Gemini or closing Spectre clears that context. Workspace analysis uses selected records or a limited sample. Routing uses keywords and record matches, so check ambiguous names.
+
+## Phase 7 · Campaigns
+
+In the local server edition, open Campaigns. Each imported research batch is one campaign. The four metrics open filtered conversation lists. Initial sends include manually marked sends. Reply rate counts distinct contacted companies with a recorded Reply, including manually recorded replies. Automatic replies, uncertain matches, delivery notices and opt-out flags alone do not count. The denominator includes bounces. A company may appear in multiple issue or follow-up categories. Pipeline stages show current manual selections.
+
+Select a company to open Conversations. Postpone a reminder by 1, 3 or 7 days from its due time or now, whichever is later. Mark follow-up sent only after sending it yourself. This closes the reminder and leaves the original send intact. No follow-up email is sent by these controls. Incoming messages and non-Contacted stages pause reminders. When Gmail is disconnected, check the mailbox and opt-outs yourself. Refresh reloads saved results. Use Sync now in Conversations to query Gmail.
+
+Ask Spectre “Open Campaigns” or “What is my reply rate?” for combined results across all batches. The local SQLite workspace stores reminder changes in the followups table. Back up the database with the app stopped. The research JSON export does not include conversation or reminder history.

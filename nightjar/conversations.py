@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS replies(
  id TEXT PRIMARY KEY,domain TEXT NOT NULL REFERENCES companies(domain),stamp INTEGER NOT NULL,
  kind TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,thread_id TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS replies_domain ON replies(domain,stamp);
+CREATE TABLE IF NOT EXISTS followups(
+ domain TEXT PRIMARY KEY REFERENCES companies(domain), reminder INTEGER NOT NULL, completed INTEGER);
 CREATE TABLE IF NOT EXISTS mailbox(id INTEGER PRIMARY KEY CHECK(id=1),checked INTEGER,error TEXT);
 """
 
@@ -281,8 +283,9 @@ def view(connect,queue,path):
             stage,paused,draft=db.execute("SELECT stage,paused,draft FROM threads WHERE domain=?",(domain,)).fetchone() or (STAGES[0],0,"")
             replies=[dict(stamp=t,kind=k,title=s,body=b,thread=i) for t,k,s,b,i in db.execute(
                 "SELECT stamp,kind,subject,body,thread_id FROM replies WHERE domain=? ORDER BY stamp",(domain,))]
-            conversations.append(dict(**c,email=address,stage=stage,suppressed=address in blocked,paused=bool(paused or replies or stage!=STAGES[0] or address in blocked),
-                                      draft=draft,replies=replies,due=c["stamp"]+5*86400000))
+            due,completed=db.execute("SELECT reminder,completed FROM followups WHERE domain=?",(domain,)).fetchone() or (c["stamp"]+5*86400000,None)
+            conversations.append(dict(**c,email=address,stage=stage,suppressed=address in blocked,paused=bool(completed or paused or replies or stage!=STAGES[0] or address in blocked),
+                                      draft=draft,replies=replies,due=due,followed=completed))
     return dict(enabled=bool(queue),connected=bool(queue and path.exists()),checked=last,
                 error=error,busy=LOCK.locked(),conversations=conversations)
 
@@ -306,10 +309,32 @@ def edit(connect, data, queue=None):
             db.execute("INSERT INTO replies VALUES(?,?,?,?,?,?,?)",
                        ("manual-"+secrets.token_hex(16),domain,int(time.time()*1000),event,"Recorded manually","",""))
             db.execute("UPDATE threads SET paused=1 WHERE domain=?",(domain,))
-        elif kind=="draft":
+        elif kind in ("draft","snooze","followed"):
+            stage,paused=db.execute("SELECT stage,paused FROM threads WHERE domain=?",(domain,)).fetchone()
+            require(stage=="Contacted" and not paused and not db.execute(
+                "SELECT 1 FROM replies WHERE domain=?",(domain,)).fetchone(), "Follow-up paused. Refresh conversations.")
+            reminder,completed=db.execute("SELECT reminder,completed FROM followups WHERE domain=?",
+                (domain,)).fetchone() or (None,None)
+            require(completed is None,"Follow-up already recorded.")
             if queue:
                 email=db.execute("SELECT email FROM companies WHERE domain=?",(domain,)).fetchone()[0]
                 require(not queue.suppression.contains(email),"Address suppressed.")
+            if kind in ("snooze","followed"):
+                now=int(time.time()*1000)
+                if reminder is None:
+                    reported=db.execute("SELECT reported FROM outbox WHERE domain=?",(domain,)).fetchone()[0]
+                    reminder=int(datetime.fromisoformat(reported).timestamp()*1000)+5*86400000
+                require(data.get("due")==reminder,"Reminder changed. Refresh conversations.")
+                if kind=="snooze":
+                    days=data.get("days")
+                    require(type(days) is int and days in (1,3,7),"Choose 1, 3 or 7 days.")
+                    reminder=max(now,reminder)+days*86400000
+                else:
+                    require(data.get("confirm") is True,"Confirm the manual follow-up.")
+                    completed=now
+                db.execute("INSERT OR REPLACE INTO followups(domain,reminder,completed) VALUES(?,?,?)",
+                           (domain,reminder,completed))
+                return
             body=data.get("body")
             require(isinstance(body,str) and len(body)<=1500,"Use up to 1,500 characters.")
             require(db.execute("UPDATE threads SET draft=? WHERE domain=? AND paused=0 AND stage='Contacted'",

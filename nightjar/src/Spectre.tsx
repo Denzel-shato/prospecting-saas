@@ -56,7 +56,7 @@ type Props = {
 export function Spectre(props: Props) {
   const call = useRef<ReturnType<typeof startLive> | null>(null);
   const wave = useRef<HTMLDivElement>(null);
-  const conversation = useRef<{question:string;answer:string}[]>([]);
+  const conversation = useRef<{ question: string; answer: string }[]>([]);
   const latest = useRef(props);
   latest.current = props;
   const [mini, fold] = useState(false),
@@ -140,7 +140,9 @@ export function Spectre(props: Props) {
                 return { error: "Use local mode for message text." };
               let box: Mailbox | undefined;
               if (
-                /brief|repl|follow|inbox|mail|conversation|respond/i.test(query)
+                /campaign|response rate|brief|repl|follow|inbox|mail|conversation|respond/i.test(
+                  query,
+                )
               ) {
                 try {
                   const res = await fetch("/api/mail", {
@@ -244,7 +246,10 @@ export function Spectre(props: Props) {
     warn("");
     const ctrl = new AbortController();
     request.current = ctrl;
-    const general = connected && cloud.current && !exact &&
+    const general =
+      connected &&
+      cloud.current &&
+      !exact &&
       !workspaceQuestion(q, latest.current.rows, !!latest.current.current);
     if (!general) conversation.current = [];
     let box: Mailbox | undefined;
@@ -260,9 +265,11 @@ export function Spectre(props: Props) {
     }
     if (id !== serial.current) return;
     const { rows, state, current, page, navigate } = latest.current;
-    const a: Answer = general ? {text:"I couldn’t get a reply from Gemini. Please try again."} : exact
-      ? ({ row: exact, text: exact.company + ". " + exact.problem } as Answer)
-      : brief(q, rows, state, current, page, connected, box);
+    const a: Answer = general
+      ? { text: "I couldn’t get a reply from Gemini. Please try again." }
+      : exact
+        ? ({ row: exact, text: exact.company + ". " + exact.problem } as Answer)
+        : brief(q, rows, state, current, page, connected, box);
     if (a.row || a.page !== undefined) {
       if (!navigate(a.page ?? 1, a.row)) {
         a.text = "Finish your open edit or close the dialog first.";
@@ -271,18 +278,17 @@ export function Spectre(props: Props) {
     }
     if (
       cloud.current &&
-      (general || (
-      a.page === undefined &&
-      !exact &&
-      !/^(pull up|open|find|show me|go to|switch to|brief me)|contact|draft|repl(y|ies|ied)|follow.up|outbox|sent|delivery|mailbox|approval|scheduled|activity|pipeline|status|who.*first/i.test(
-        q,
-      ) &&
-      !a.text.startsWith("Finish") &&
-      !a.text.startsWith("I couldn") &&
-      connected &&
-      !a.choices &&
-      !a.text.startsWith("I can inspect")
-      ))
+      (general ||
+        (a.page === undefined &&
+          !exact &&
+          !/^(pull up|open|find|show me|go to|switch to|brief me)|campaign|reply rate|response rate|contact|draft|repl(y|ies|ied)|follow.up|outbox|sent|delivery|mailbox|approval|scheduled|activity|pipeline|status|who.*first/i.test(
+            q,
+          ) &&
+          !a.text.startsWith("Finish") &&
+          !a.text.startsWith("I couldn") &&
+          connected &&
+          !a.choices &&
+          !a.text.startsWith("I can inspect")))
     ) {
       const pending = new AbortController();
       request.current = pending;
@@ -292,24 +298,42 @@ export function Spectre(props: Props) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: pending.signal,
-          body: JSON.stringify(general ? { scope: "general", question: q, history: conversation.current } : {
-            scope: "workspace",
-            question: q,
-            domain: a.row?.domain || current?.domain || "",
-            page,
-          }),
+          body: JSON.stringify(
+            general
+              ? { scope: "general", question: q, history: conversation.current }
+              : {
+                  scope: "workspace",
+                  question: q,
+                  domain: a.row?.domain || current?.domain || "",
+                  page,
+                },
+          ),
         });
         if (!res.ok) {
           const error = await res.json().catch(() => ({}));
-          throw Error(typeof error.detail === "string" ? error.detail : "Gemini returned HTTP " + res.status);
+          throw Error(
+            typeof error.detail === "string"
+              ? error.detail
+              : "Gemini returned HTTP " + res.status,
+          );
         }
         a.text = (await res.json()).answer;
         if (general && id === serial.current) {
-          conversation.current = [...conversation.current.slice(-5), {question:q, answer:a.text}];
+          conversation.current = [
+            ...conversation.current.slice(-5),
+            { question: q, answer: a.text },
+          ];
         }
       } catch (error) {
         if (id === serial.current)
-          warn((error instanceof Error && error.name === "AbortError" ? "Gemini request timed out." : error instanceof Error ? error.message : "Gemini unavailable.") + (general ? "" : " Using local lookup."));
+          warn(
+            (error instanceof Error && error.name === "AbortError"
+              ? "Gemini request timed out."
+              : error instanceof Error
+                ? error.message
+                : "Gemini unavailable.") +
+              (general ? "" : " Using local lookup."),
+          );
       } finally {
         clearTimeout(timeout);
       }

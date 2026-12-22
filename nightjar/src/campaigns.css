@@ -1,0 +1,127 @@
+.campaigns {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 22px 0;
+}
+.cp {
+  padding: clamp(16px, 2vw, 26px);
+}
+.cp-line,
+.cp-stages,
+.reminder-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.reminder-actions {
+  margin-top: 12px;
+}
+.cp-line > span,
+.cp p,
+.cp-row small,
+.cp-metrics button > span:last-child,
+.cp-stages {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cp-line > :first-child {
+  margin: 0 auto 0 0;
+}
+.cp-line select,
+.reminder-actions select {
+  background: var(--bg);
+  max-width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.cp-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  overflow: hidden;
+}
+.cp-metrics button {
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  padding: 20px;
+  border-right: 1px solid var(--border);
+}
+.cp-metrics strong {
+  font: 36px News;
+}
+.cp-metrics button[aria-pressed="true"],
+.cp-metrics button:hover,
+.cp-row:hover {
+  background: color-mix(in srgb, var(--gold) 6%, transparent);
+}
+.cp-metrics button[aria-pressed="true"] strong,
+.cp-grid button[aria-pressed="true"],
+.cp p.cp-warning {
+  color: var(--gold);
+}
+.cp-stages {
+  justify-content: space-between;
+  padding: 0 6px;
+}
+.cp-stages b {
+  color: var(--text);
+  margin-left: 9px;
+}
+.cp-warning {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.cp-empty {
+  text-align: center;
+  padding: 28px 0;
+}
+.cp-row,
+.cp-grid {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.cp-row {
+  grid-template-columns: 1.4fr 1fr 1fr 18px;
+}
+.cp-row small {
+  display: block;
+  margin-top: 4px;
+}
+.cp-grid {
+  grid-template-columns: 2fr 1fr 1fr 1fr 0.6fr 32px;
+  min-width: 640px;
+}
+.cp-grid button {
+  justify-content: start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cp-scroll {
+  overflow: auto;
+}
+@media (max-width: 900px) {
+  .cp-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .cp-metrics button {
+    padding: 14px;
+  }
+  .cp-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cp-line > span {
+    order: 3;
+    width: 100%;
+  }
+}

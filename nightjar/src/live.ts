@@ -23,7 +23,7 @@ const instruction = `You are Spectre, Denzel's calm, concise operations assistan
 const inspect = {
   name: "inspect",
   description:
-    "Read ProspectR or open a page. Use brief me, who replied, follow ups, who should I review first, recent activity, pull up COMPANY, explain this company, their evidence, their contact, their risks, their delivery status, or open PAGE (Overview, Prospects, Shortlist, Batches, Review queue, Activity, Conversations, Research inbox, Outbox).",
+    "Read ProspectR or open a page. Use brief me, campaign results, who replied, follow ups, who should I review first, recent activity, pull up COMPANY, explain this company, their evidence, their contact, their risks, their delivery status, or open PAGE (Overview, Prospects, Shortlist, Batches, Review queue, Activity, Conversations, Campaigns, Research inbox, Outbox).",
   parameters: {
     type: "OBJECT",
     properties: { query: { type: "STRING" } },

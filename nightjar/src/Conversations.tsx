@@ -25,6 +25,7 @@ type Conversation = {
   paused: boolean;
   suppressed: boolean;
   due: number;
+  followed?: number | null;
   draft: string;
   subject: string;
   body: string;
@@ -74,12 +75,14 @@ function Thread({ id }: { id: string }) {
   ) : null;
 }
 export function Conversations({
+  initialDomain,
   rows,
   outbox,
   review,
   act,
   revision,
 }: {
+  initialDomain?: string;
   rows: Row[];
   revision: number;
   outbox: () => void;
@@ -88,7 +91,7 @@ export function Conversations({
 }) {
   const [box, update] = useState<Mailbox>();
   const [filter, setFilter] = useState(0);
-  const [focus, select] = useState("");
+  const [focus, select] = useState(initialDomain || "");
   const [pending, wait] = useState(false);
   const [error, fail] = useState("");
   const [query, search] = useState("");
@@ -370,17 +373,21 @@ export function Conversations({
                   <div className="follow">
                     <div className="eyebrow">
                       <Clock />
-                      {current.paused
-                        ? "Follow-up paused"
-                        : Date.now() >= current.due
-                          ? "Follow-up due"
-                          : "Follow up " + format(current.due)}
+                      {current.followed
+                        ? "Follow-up recorded · " + format(current.followed)
+                        : current.paused
+                          ? "Follow-up paused"
+                          : Date.now() >= current.due
+                            ? "Follow-up due"
+                            : "Follow up " + format(current.due)}
                     </div>
                     {current.paused ? (
                       <p>
-                        {current.suppressed
-                          ? "This address is suppressed."
-                          : "Review the conversation before taking further action."}
+                        {current.followed
+                          ? "Marked sent manually. No more reminders."
+                          : current.suppressed
+                            ? "This address is suppressed."
+                            : "Review the conversation before taking further action."}
                       </p>
                     ) : (
                       <>
@@ -422,6 +429,52 @@ export function Conversations({
                             Save draft
                           </button>
                         </form>
+                        <div className="reminder-actions">
+                          <select
+                            aria-label="Postpone follow-up"
+                            value=""
+                            disabled={pending}
+                            onChange={(e) => {
+                              const days = Number(e.target.value);
+                              if (days)
+                                run({
+                                  kind: "snooze",
+                                  days,
+                                  domain: current.domain,
+                                  due: current.due,
+                                });
+                            }}
+                          >
+                            <option value="">Postpone…</option>
+                            {[1, 3, 7].map((days) => (
+                              <option key={days} value={days}>
+                                {days} day{days === 1 ? "" : "s"} later
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            className="outline"
+                            disabled={pending}
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  "Already sent a follow-up to " +
+                                    current.email +
+                                    " outside ProspectR? This closes the reminder. No email will be sent.",
+                                )
+                              ) {
+                                run({
+                                  kind: "followed",
+                                  domain: current.domain,
+                                  due: current.due,
+                                  confirm: true,
+                                });
+                              }
+                            }}
+                          >
+                            Mark follow-up sent
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>
@@ -434,4 +487,3 @@ export function Conversations({
     </section>
   );
 }
-

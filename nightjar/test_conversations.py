@@ -144,3 +144,49 @@ class Inbox(unittest.TestCase):
             m.fetch(self.contacts,set(),"mock")
             self.assertIn("format=metadata",req.call_args_list[0].args[0])
         self.assertEqual(self.contacts["owner@demo.example"]["ref"],"<sent>")
+
+    def reminder(self, kind, **options):
+        return server.inbox_action(dict(kind=kind, domain="demo.example", due=self.target["due"], **options))
+
+    def test_postpone_persists_and_stale_actions_fail(self):
+        self.reminder("snooze", days=3)
+        self.assertEqual(self.box()["conversations"][0]["due"], self.target["due"]+3*86400000)
+        with self.assertRaises(HTTPException):
+            self.reminder("followed", confirm=True)
+        self.assertIsNone(self.box()["conversations"][0]["followed"])
+
+    def test_overdue_postpone_from_now(self):
+        with patch.object(m.time, "time", return_value=self.target["due"]/1000+3600):
+            self.reminder("snooze", days=1)
+        self.assertEqual(self.box()["conversations"][0]["due"], self.target["due"]+90000000)
+
+    def test_followed_once_manual_only(self):
+        with self.assertRaises(HTTPException):
+            self.reminder("followed")
+        with patch.object(d,"send_approved") as send:
+            self.reminder("followed", confirm=True)
+            send.assert_not_called()
+        current=self.box()["conversations"][0]
+        self.assertTrue(current["paused"])
+        self.assertTrue(current["followed"])
+        self.assertEqual(current["stamp"],self.target["stamp"])
+        for kind in ("followed","snooze","draft"):
+            with self.assertRaises(HTTPException):
+                self.reminder(kind, confirm=True,days=1,body="draft")
+
+    def test_incoming_reply_holds_even_after_snooze(self):
+        self.reminder("snooze", days=1)
+        self.target=self.box()["conversations"][0]
+        self.reminder("event",event="Reply")
+        with self.assertRaises(HTTPException):
+            self.reminder("followed", confirm=True)
+        with self.assertRaises(HTTPException):
+            self.reminder("snooze", days=1)
+
+    def test_invalid_snooze_and_stage_hold(self):
+        for days in (0,True,-3,2,"7"):
+            with self.assertRaises(HTTPException):
+                self.reminder("snooze",days=days)
+        self.reminder("stage",stage="Won")
+        with self.assertRaises(HTTPException):
+            self.reminder("followed",confirm=True)
