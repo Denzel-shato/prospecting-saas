@@ -9,6 +9,10 @@ import logging
 from contextlib import asynccontextmanager
 import os
 import sqlite3
+import secrets
+import hashlib
+import hmac
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,28 +62,99 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"] + [v.strip() for v in os.getenv("PROSPECTR_ALLOWED_HOSTS", "").split(",") if v.strip()])
+
+SESSION_COOKIE = "prospectr_session"
+SESSION_TTL = 60 * 60 * 12
+LOGIN_ATTEMPTS = {}
+LOGIN_WINDOW = 15 * 60
+LOGIN_MAX = 8
+
+def owner_password_hash(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+def session_db():
+    db = connect()
+    db.execute("CREATE TABLE IF NOT EXISTS owner_sessions(token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, created INTEGER NOT NULL)")
+    db.execute("DELETE FROM owner_sessions WHERE expires < ?", (int(time.time()),))
+    return db
+
+def current_session(request: Request) -> bool:
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if len(token) != 64:
+        return False
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with closing(session_db()) as db:
+        row = db.execute("SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>=?", (digest, int(time.time()))).fetchone()
+        return row is not None
+
+def cookie_options():
+    return dict(key=SESSION_COOKIE, httponly=True, secure=os.getenv("PROSPECTR_COOKIE_SECURE", "1") == "1", samesite="strict", path="/", max_age=SESSION_TTL)
 
 
 @app.middleware("http")
 async def privacy(request: Request, call_next):
-    # Permit explicitly configured frontend origins for the Vite proxy and
-    # eventual Vercel deployment. Public deployment still requires auth/CSRF.
-    allowed_origins = {
-        value.strip().rstrip("/")
-        for value in os.getenv("PROSPECTR_ALLOWED_ORIGINS", "").split(",")
-        if value.strip()
-    }
-    origin = request.headers.get("origin", "").rstrip("/")
-    local_origin = str(request.base_url).rstrip("/")
-    if request.method != "GET" and (
-        origin not in ({local_origin} | allowed_origins)
-        or request.headers.get("content-type") != "application/json"
-    ):
-        return JSONResponse({"error": "Untrusted request origin"}, status_code=403)
+    path = request.url.path
+    public_paths = {"/api/auth/login", "/api/auth/session", "/api/mail/callback"}
+    is_api = path.startswith("/api/")
+    if is_api and path not in public_paths and not current_session(request):
+        return JSONResponse({"detail": "Authentication required."}, status_code=401)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        allowed_origins = {value.strip().rstrip("/") for value in os.getenv("PROSPECTR_ALLOWED_ORIGINS", "").split(",") if value.strip()}
+        origin = request.headers.get("origin", "").rstrip("/")
+        local_origin = str(request.base_url).rstrip("/")
+        if origin not in ({local_origin} | allowed_origins):
+            return JSONResponse({"detail": "Untrusted request origin."}, status_code=403)
+        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            return JSONResponse({"detail": "JSON requests required."}, status_code=415)
     response = await call_next(request)
-    response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY",
-                             "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
+    response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Permissions-Policy": "camera=(), microphone=(), geolocation=()"})
+    return response
+
+
+@app.get("/api/auth/session")
+def auth_session(request: Request):
+    return {"authenticated": current_session(request)}
+
+
+@app.post("/api/auth/login")
+def auth_login(data: dict, request: Request):
+    now = int(time.time())
+    address = request.client.host if request.client else "unknown"
+    attempts = [stamp for stamp in LOGIN_ATTEMPTS.get(address, []) if now - stamp < LOGIN_WINDOW]
+    if len(attempts) >= LOGIN_MAX:
+        raise HTTPException(429, "Too many login attempts. Try again in 15 minutes.")
+    LOGIN_ATTEMPTS[address] = attempts
+    configured = os.getenv("PROSPECTR_OWNER_PASSWORD", "")
+    if not configured:
+        raise HTTPException(503, "Owner login is not configured on the server.")
+    supplied = data.get("password")
+    if not isinstance(supplied, str) or not 1 <= len(supplied) <= 1024:
+        LOGIN_ATTEMPTS[address].append(now)
+        raise HTTPException(401, "Incorrect password.")
+    salt = hashlib.sha256(b"prospectr-owner-password-v1").digest()[:16]
+    if not hmac.compare_digest(owner_password_hash(configured, salt), owner_password_hash(supplied, salt)):
+        LOGIN_ATTEMPTS[address].append(now)
+        raise HTTPException(401, "Incorrect password.")
+    LOGIN_ATTEMPTS.pop(address, None)
+    token = secrets.token_hex(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with closing(session_db()) as db, db:
+        db.execute("INSERT INTO owner_sessions(token_hash,expires,created) VALUES(?,?,?)", (digest, now + SESSION_TTL, now))
+    response = JSONResponse({"authenticated": True})
+    response.set_cookie(value=token, **cookie_options())
+    return response
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if token:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        with closing(session_db()) as db, db:
+            db.execute("DELETE FROM owner_sessions WHERE token_hash=?", (digest,))
+    response = JSONResponse({"authenticated": False})
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=os.getenv("PROSPECTR_COOKIE_SECURE", "1") == "1", httponly=True, samesite="strict")
     return response
 
 
