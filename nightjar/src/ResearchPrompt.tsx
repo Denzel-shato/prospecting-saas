@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { Clipboard } from "lucide-react";
 import { connected, rowsOf, type State } from "./store";
 import template from "./prompt.txt?raw";
+import verification from "./verification.txt?raw";
+import schema from "./schema.json";
+import csvColumns from "./research-csv-columns.json";
 
 type History = {
   domains: string[];
@@ -62,7 +65,7 @@ export function ResearchPrompt({ state }: { state: State }) {
       });
     return () => controller.abort();
   }, [state]);
-  const buildPrompt = (current: History) => template.replaceAll("[BATCH_SIZE]", String(size)).replace(
+  const buildPrompt = (current: History, mode: "research" | "verify" = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", JSON.stringify(schema)) : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
     JSON.stringify(
       {
@@ -77,6 +80,31 @@ export function ResearchPrompt({ state }: { state: State }) {
     ),
   );
   const prompt = buildPrompt(history);
+  const copy = async (mode: "research" | "verify") => {
+          setCopying(true);
+          note("");
+          try {
+            let current = localHistory(state);
+            if (connected) {
+              const response = await fetch("/api/research/exclusions", { cache: "no-store" });
+              if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
+              current = await response.json() as History;
+              setHistory(current);
+              if (current.warning) throw Error(current.warning);
+            }
+            setHistory(current);
+            try {
+              await navigator.clipboard.writeText(buildPrompt(current, mode));
+              note(mode === "verify" ? "Verification prompt copied" : "Research prompt copied");
+            } catch {
+              note("History refreshed. Select the appropriate updated prompt and use Copy.");
+            }
+          } catch (error) {
+            note(error instanceof Error ? error.message : "Could not refresh history.");
+          } finally {
+            setCopying(false);
+          }
+        };
   return (
     <>
       <h2>Research prompt</h2>
@@ -114,34 +142,16 @@ export function ResearchPrompt({ state }: { state: State }) {
       <button
         className="primary"
         disabled={loading || copying}
-        onClick={async () => {
-          setCopying(true);
-          note("");
-          try {
-            let current = localHistory(state);
-            if (connected) {
-              const response = await fetch("/api/research/exclusions", { cache: "no-store" });
-              if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
-              current = await response.json() as History;
-              setHistory(current);
-              if (current.warning) throw Error(current.warning);
-            }
-            setHistory(current);
-            try {
-              await navigator.clipboard.writeText(buildPrompt(current));
-              note("Copied");
-            } catch {
-              note("History refreshed. Select the updated text and use Copy.");
-            }
-          } catch (error) {
-            note(error instanceof Error ? error.message : "Could not refresh history.");
-          } finally {
-            setCopying(false);
-          }
-        }}
+        onClick={() => void copy("research")}
       >
         <Clipboard />
         {loading || copying ? "Refreshing history…" : "Copy research prompt"}
+      </button>
+      <h2>Verification prompt</h2>
+      <p>Open a separate AI conversation, attach the research report and paste this prompt. Only approved prospects belong in the CSV.</p>
+      <textarea rows={10} aria-label="Verification prompt" readOnly value={buildPrompt(history, "verify")} onFocus={(e) => e.currentTarget.select()} />
+      <button className="primary" disabled={loading || copying} onClick={() => void copy("verify")}>
+        <Clipboard />{copying ? "Refreshing history…" : "Copy verification prompt"}
       </button>
       <small role="status">{message}</small>
     </>
