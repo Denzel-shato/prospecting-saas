@@ -63,11 +63,20 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1
 
 @app.middleware("http")
 async def privacy(request: Request, call_next):
+    # Permit explicitly configured frontend origins for the Vite proxy and
+    # eventual Vercel deployment. Public deployment still requires auth/CSRF.
+    allowed_origins = {
+        value.strip().rstrip("/")
+        for value in os.getenv("PROSPECTR_ALLOWED_ORIGINS", "").split(",")
+        if value.strip()
+    }
+    origin = request.headers.get("origin", "").rstrip("/")
+    local_origin = str(request.base_url).rstrip("/")
     if request.method != "GET" and (
-        request.headers.get("origin") != str(request.base_url).rstrip("/")
+        origin not in ({local_origin} | allowed_origins)
         or request.headers.get("content-type") != "application/json"
     ):
-        return JSONResponse({"error": "Local app required"}, status_code=403)
+        return JSONResponse({"error": "Untrusted request origin"}, status_code=403)
     response = await call_next(request)
     response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY",
                              "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
