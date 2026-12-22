@@ -6,10 +6,8 @@ export const sendable = (r: Row) =>
   r.stage === "shortlist" && !r.reported && !r.delivery;
 
 export function finalBody(r: Row, footer: string) {
-  return (
-    r.draft.body +
-    (/unsubscribe|opt[- ]out|stop receiving/i.test(r.draft.body) ? "" : footer)
-  );
+  const body = r.draft.body.replace(/^[ \t]*If you[’\']d prefer no further emails from me, just let me know\.[ \t]*(?:\r?\n|$)/gim, "").trimEnd();
+  return body + (/unsubscribe|opt[- ]out|stop receiving/i.test(body) ? "" : footer);
 }
 
 export function QuickSend({
