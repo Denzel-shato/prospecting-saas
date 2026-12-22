@@ -1,3 +1,4 @@
+import { finalBody } from "./QuickSend";
 import { useState } from "react";
 import { type Row, type State, type Action } from "./store";
 import { Clock, ShieldOff, Send } from "lucide-react";
@@ -389,8 +390,5 @@ export function Delivery({
   );
 }
 function body(r: Row, footer: string) {
-  return (
-    r.draft.body +
-    (/unsubscribe|opt[- ]out|stop receiving/i.test(r.draft.body) ? "" : footer)
-  );
+  return finalBody(r, footer);
 }
