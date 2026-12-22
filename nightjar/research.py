@@ -39,9 +39,10 @@ def saved(db):
 
 
 def matches(domain,email,values):
+    candidates = {domain.lower().rstrip("."), email.lower().rsplit("@", 1)[-1].rstrip(".")}
     return email.lower() in values or any(
-        domain == v or domain.endswith("."+v) or v.endswith("."+domain)
-        for v in values if "@" not in v)
+        candidate == v or candidate.endswith("."+v) or v.endswith("."+candidate)
+        for v in values if "@" not in v for candidate in candidates if candidate)
 
 
 def add_history(db, values):
