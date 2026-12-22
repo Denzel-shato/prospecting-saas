@@ -83,6 +83,29 @@ def sources(db,queue):
     return known,previous,suppressed
 
 
+def exclusions(db, queue):
+    """Return only identifiers for the user's research prompt, not private mail."""
+    values = set(saved(db))
+    sent = 0
+    for domain, email, reported in db.execute("""
+        SELECT c.domain,c.email,o.reported FROM companies c
+        LEFT JOIN outbox o ON c.domain=o.domain"""):
+        values.update((domain, email.lower()))
+        sent += bool(reported)
+    ledger = False
+    warning = None
+    if queue:
+        try:
+            known, previous, suppressed = sources(db, queue)
+            values.update(known | previous | suppressed)
+            ledger = True
+        except HTTPException:
+            warning = "Delivery history could not be read. Check the ledger before using the prompt."
+    return dict(domains=sorted(v for v in values if "@" not in v),
+                emails=sorted(v for v in values if "@" in v), sent=sent,
+                ledger=ledger, warning=warning)
+
+
 def conflict(domain,email,index):
     known,previous,suppressed = index
     email=email.lower()

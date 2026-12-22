@@ -51,6 +51,14 @@ export function Delivery({
           </span>
         )}
       </div>
+      {!g && (
+        <p>
+          Direct sending is off. Approve a draft and open Gmail to send
+          manually. To enable sending from ProspectR, stop this server and run{" "}
+          <code>bash ~/ProspectR/nightjar/start-mac.sh</code> with your
+          configured Gmail account. Previously confirmed jobs may resume.
+        </p>
+      )}
       {g ? (
         <>
           <p>
@@ -69,27 +77,51 @@ export function Delivery({
             </button>
             {g.retryTest && !editing && (
               <label>
-                <input type="checkbox" checked={checkedSent}
-                  onChange={(e) => setCheckedSent(e.target.checked)} />
-                {g.apiRecovery ? "I enabled the Gmail API and checked that the test is missing from Gmail Sent" : "I checked Sent in denzelshato.business@gmail.com and found no “ProspectR delivery test”"}
+                <input
+                  type="checkbox"
+                  checked={checkedSent}
+                  onChange={(e) => setCheckedSent(e.target.checked)}
+                />
+                {g.apiRecovery
+                  ? "I enabled the Gmail API and checked that the test is missing from Gmail Sent"
+                  : "I checked Sent in denzelshato.business@gmail.com and found no “ProspectR delivery test”"}
               </label>
             )}
             {(!g.ownerTest || g.retryTest) && !editing && (
               <button
                 className="outline"
-                disabled={testing || !g.remaining || (g.retryTest && !checkedSent)}
+                disabled={
+                  testing || !g.remaining || (g.retryTest && !checkedSent)
+                }
                 onClick={async () => {
                   const owner = "denzelshato.business@gmail.com";
-                  if (!confirm((g.apiRecovery ? "Send a new delivery test to " : g.retryTest ? "The first result is unknown. A duplicate is possible. Send one more test to " : "Send one real email to ") + owner + "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.")) return;
+                  if (
+                    !confirm(
+                      (g.apiRecovery
+                        ? "Send a new delivery test to "
+                        : g.retryTest
+                          ? "The first result is unknown. A duplicate is possible. Send one more test to "
+                          : "Send one real email to ") +
+                        owner +
+                        "?\nSubject: ProspectR delivery test\nThis uses one daily send. No prospects will be contacted.",
+                    )
+                  )
+                    return;
                   setTesting(true);
                   setFeedback("");
                   try {
                     const res = await fetch("/api/owner-check", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify(g.retryTest
-                        ? { confirm: owner, checkedSentAndMissing: checkedSent, enabledAfter: g.apiRecovery || undefined }
-                        : { confirm: owner }),
+                      body: JSON.stringify(
+                        g.retryTest
+                          ? {
+                              confirm: owner,
+                              checkedSentAndMissing: checkedSent,
+                              enabledAfter: g.apiRecovery || undefined,
+                            }
+                          : { confirm: owner },
+                      ),
                     });
                     const result = await res.json();
                     if (res.ok && result.status === "sent") {
@@ -97,14 +129,26 @@ export function Delivery({
                       await refresh();
                       return;
                     }
-                    setFeedback(result.detail || "Check Gmail Sent and reload.");
+                    setFeedback(
+                      result.detail || "Check Gmail Sent and reload.",
+                    );
                     await refresh();
                   } catch {
-                    setFeedback("Connection interrupted. Check Gmail Sent before proceeding.");
+                    setFeedback(
+                      "Connection interrupted. Check Gmail Sent before proceeding.",
+                    );
                   }
                 }}
               >
-                {testing ? (feedback ? "Test paused" : "Sending test…") : g.apiRecovery ? "Test after enabling Gmail" : g.retryTest ? "Retry test once" : "Send test to myself"}
+                {testing
+                  ? feedback
+                    ? "Test paused"
+                    : "Sending test…"
+                  : g.apiRecovery
+                    ? "Test after enabling Gmail"
+                    : g.retryTest
+                      ? "Retry test once"
+                      : "Send test to myself"}
               </button>
             )}
             <details>
@@ -133,8 +177,11 @@ export function Delivery({
               <p role="status">
                 {g.ownerTest === "sent"
                   ? "Gmail accepted your test. Look for “ProspectR delivery test” in Gmail."
-                  : (g.testDetail || feedback || "The previous test has no confirmed Gmail message ID.") +
-                    " Check Gmail Sent. No automatic retry." + (feedback ? " Reload to refresh status." : "")}
+                  : (g.testDetail ||
+                      feedback ||
+                      "The previous test has no confirmed Gmail message ID.") +
+                    " Check Gmail Sent. No automatic retry." +
+                    (feedback ? " Reload to refresh status." : "")}
               </p>
             )}
           </div>
@@ -257,12 +304,7 @@ export function Delivery({
             </form>
           )}
         </>
-      ) : (
-        <p>
-          Start the local server with --enable-delivery to activate Gmail and
-          scheduled jobs.
-        </p>
-      )}
+      ) : null}
       {jobs.map((job) => {
         const members = rows.filter((r) => r.delivery?.job === job);
         const d = members[0].delivery!;

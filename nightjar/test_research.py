@@ -106,3 +106,34 @@ class ResearchTests(unittest.TestCase):
         self.q.suppression.path.unlink()
         with self.assertRaises(HTTPException):
             self.preview()
+
+    def test_prompt_exclusions_fresh_history_and_ledger(self):
+        self.save("import",batch=self.batch)
+        self.save("review",domains=["alpha.example"],stage="shortlist")
+        self.save("approve",domains=["alpha.example"])
+        self.save("report",domains=["alpha.example"])
+        self.save("history",values=["prior.example","person@earlier.example"])
+        self.q.suppression.add("owner@optout.example",reason="opt_out",source="test",recorded_at="today")
+        self.q.ledger.claim("prompt-key","pilot","owner@attempt.example",delivery.now())
+        result=server.research_exclusions()
+        self.assertEqual(result["sent"],1)
+        self.assertEqual(result["domains"],["alpha.example","beta.example","prior.example"])
+        self.assertIn("person@earlier.example",result["emails"])
+        self.assertIn("owner@optout.example",result["emails"])
+        self.assertIn("owner@attempt.example",result["emails"])
+        self.assertTrue(result["ledger"])
+        with patch.object(server,"QUEUE",None):
+            result=server.research_exclusions()
+            self.assertFalse(result["ledger"])
+            self.assertIn("person@earlier.example",result["emails"])
+            self.assertIn("alpha.example",result["domains"])
+
+    def test_research_twenty_batch_capacity(self):
+        self.batch["items"]=[example(f"team-{i}.example")["items"][0] for i in range(20)]
+        self.assertEqual(len(self.preview()),20)
+        self.batch["items"].append(example("extra.example")["items"][0])
+        with self.assertRaises(HTTPException):
+            self.preview()
+        self.batch["items"].pop()
+        result=self.save("import",batch=self.batch)
+        self.assertEqual(len(result["batches"][0]["items"]),20)

@@ -484,6 +484,13 @@ def preview_intake(data: dict):
         return research.preview(db,QUEUE,batch,CHECK)
 
 
+@app.get("/api/research/exclusions")
+def research_exclusions():
+    with closing(connect()) as db, db:
+        db.execute("BEGIN")
+        return research.exclusions(db, QUEUE)
+
+
 @app.get("/api/mail")
 def conversations():
     return mail.view(connect,QUEUE,mail.token_path(DB))

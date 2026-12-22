@@ -23,13 +23,13 @@ Open dist/index.html directly for browser-only use. To create a private, preload
 
 ## Workflow
 
-Click any prospect to see the evidence and original source links. A, H and R shortlist, hold and reject. J and K switch prospects. E opens the draft. Shortlisting is a review decision only. Use Cmd/Ctrl+K to search. The research prompt includes imported domains, so check the list before sharing. New batches are checked against saved domains and emails. Historical outreach outside the available records requires a separate history import.
+Click any prospect to see the evidence and original source links. A, H and R shortlist, hold and reject. J and K switch prospects. E opens the draft. Shortlisting is a review decision only. Use Cmd/Ctrl+K to search. The research prompt includes known workspace domains and previously imported contact history. It also includes delivery attempts, queued recipients and opt-outs when the delivery ledger is available. Review the list before sharing; email address sharing can be switched off. New batches are checked against saved domains and emails. Historical outreach outside the available records requires a separate history import.
 
 ## Research inbox (local server)
 
 1. Restore a previous standalone snapshot in Preferences before importing new batches if you have existing review edits. Otherwise start with the original research JSON.
 2. Add prior contacts from text or simple CSV containing only email and domain columns. Email entries match exactly ignoring case. Domain entries match the business domain and parent or child domains. Supply both to cover contact changes. Entries are append-only. Matching unsent prospects go on hold and lose approvals. Cancel matching pending jobs first. Use Outbox for opt-outs.
-3. Open Research prompt. The prompt includes known business domains and omits contact email addresses. Give it to your research provider. Download the resulting prospects-*.json. Up to five companies per file. The researcher may name one direct-contact top pick with a reason. This is a recommendation and requires human review.
+3. Open Research prompt and select 10 or 20 prospects (default 20). The prompt refreshes known exclusions from local records and optionally includes exact email addresses. Copy it to your research provider. Download the resulting prospects-*.json. Import accepts up to 20 companies per file, and fewer when evidence is insufficient. The researcher may name one direct-contact top pick with a reason. This is a recommendation and requires human review.
 4. Choose Find in Downloads or enable filename detection while the page is visible. Only the latest 30 matching names appear. File contents are read on selection. Drag and drop, file selection and pasted JSON work too. No cloud account, inbox access or background research calls are required by ProspectR.
 5. Inspect the selection before importing. The server rechecks workspace domains, addresses and prior entries. With delivery enabled it checks attempted and queued pilot addresses and recorded opt-outs. These checks cannot identify unrelated aliases, missing historical records or unreported replies. Reused batch IDs are blocked. Use a fresh ID for remaining rows from a partial import. Imported rows start in review or hold.
 
@@ -46,7 +46,7 @@ Open Preferences via the profile, or use the star over the illustration to cycle
 
 ## Outbox
 
-Shortlist a prospect to see its draft in Outbox. Review the address, sources and prior outreach. Approve one draft or select several and confirm. Editing or moving a prospect off the shortlist clears pending approval. Approval here is local editorial review only. It never authorizes the separate pilot delivery service.
+Shortlist a prospect to see its draft in Outbox, or select Shortlist & open Outbox in its details to open that specific email. Review the address, sources and prior outreach. Approve one draft or select several and confirm. Editing or moving a prospect off the shortlist clears pending approval. After approval the Approved tab opens. Approval here is local editorial review only. It never authorizes the separate pilot delivery service.
 
 In manual mode, Open Gmail passes the recipient, subject and body through a browser URL to Gmail. This may appear in browser history. Check the active account, sender, reply settings and full message before pressing Send in Gmail. This manual flow has no automated suppression, history or quota checks. Discard stale Gmail drafts separately. After sending, Mark sent records your report and locks the local draft. There is no mailbox sync.
 

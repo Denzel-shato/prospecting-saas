@@ -38,7 +38,8 @@
     },
     "items": {
       "type": "array",
-      "maxItems": 5,
+      "minItems": 1,
+      "maxItems": 20,
       "contains": {"type":"object","required":["priority_reason"]},
       "minContains": 0,
       "maxContains": 1,

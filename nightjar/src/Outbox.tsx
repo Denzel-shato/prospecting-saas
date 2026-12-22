@@ -17,6 +17,7 @@ function stamp(s: string) {
 }
 
 export function Outbox({
+  initialDomain,
   rows,
   gmail,
   refresh,
@@ -25,23 +26,27 @@ export function Outbox({
   open,
   browse,
 }: {
+  initialDomain?: string;
   rows: Row[];
   refresh: () => Promise<void>;
   gmail: State["gmail"];
   rev: number;
-  act: (a: Action) => Promise<void>;
+  act: (a: Action) => Promise<boolean>;
   open: (r: Row) => void;
   browse: () => void;
 }) {
   const all = rows.filter((r) => r.stage === "shortlist" || r.reported);
+  const initial = all.find((r) => r.domain === initialDomain);
   const [tab, change] = useState(() =>
-    all.some((r) => bucket(r) === 0)
-      ? 0
-      : all.some((r) => bucket(r) === 1)
-        ? 1
-        : 0,
+    initial
+      ? bucket(initial)
+      : all.some((r) => bucket(r) === 0)
+        ? 0
+        : all.some((r) => bucket(r) === 1)
+          ? 1
+          : 0,
   );
-  const [focus, select] = useState("");
+  const [focus, select] = useState(initialDomain || "");
   const [picked, pick] = useState<string[]>([]);
   const list = all.filter((r) => bucket(r) === tab);
   const current = list.find((r) => r.domain === focus) || list[0];
@@ -62,8 +67,15 @@ export function Outbox({
           ? "Already sent this in Gmail? This manual record locks the draft."
           : "Remove approval? Any Gmail drafts must be discarded separately.";
     if (!confirm(question + "\n\n" + names)) return;
-    await act({ kind, domains: items.map((r) => r.domain) });
+    if (!(await act({ kind, domains: items.map((r) => r.domain) }))) return;
     pick([]);
+    if (kind === "approve") {
+      change(1);
+      select(items[0].domain);
+    } else if (kind === "report") {
+      change(2);
+      select(items[0].domain);
+    }
   }
   async function compose(r: Row) {
     const win = window.open("about:blank", "_blank");
@@ -87,7 +99,23 @@ export function Outbox({
   }
   return (
     <section className="ob">
-      {connected && <Delivery refresh={refresh} key={rev} gmail={gmail} rows={rows} act={act} />}
+      <p style={{ color: "var(--sub)" }}>
+        Shortlist → approve the draft →{" "}
+        {gmail
+          ? "Prepare delivery and confirm the send."
+          : "Open Gmail, send there and mark sent."}
+      </p>
+      {connected && (
+        <Delivery
+          refresh={refresh}
+          key={rev}
+          gmail={gmail}
+          rows={rows}
+          act={async (a) => {
+            await act(a);
+          }}
+        />
+      )}
       <div className="obbar">
         {tabs.map((title, i) => (
           <button

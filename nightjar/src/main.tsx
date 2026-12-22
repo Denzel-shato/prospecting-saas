@@ -37,7 +37,6 @@ import {
   ExternalLink,
   Feather,
   Settings2,
-  Clipboard,
   Download,
   FileJson,
   Sparkle,
@@ -56,7 +55,7 @@ import {
   type Row,
   type Batch,
 } from "./store";
-import prompt from "./prompt.txt?raw";
+import { ResearchPrompt } from "./ResearchPrompt";
 import "./style.css";
 import { Scene, scenes } from "./Scenes";
 import { Detective } from "./Detective";
@@ -252,8 +251,10 @@ function Details({
   move,
   submit,
   dirty,
+  prepare,
 }: {
   row: Row;
+  prepare: () => void;
   move: (n: number) => void;
   submit: (a: Action) => void;
   dirty: (v: boolean) => void;
@@ -405,6 +406,18 @@ function Details({
           </>
         )}
       </div>
+      <button
+        className="outline"
+        style={{ margin: "8px 0", alignSelf: "flex-start" }}
+        onClick={prepare}
+      >
+        <Mail />{" "}
+        {r.reported
+          ? "View sent email"
+          : r.stage === "shortlist"
+            ? "Open email in Outbox"
+            : "Shortlist & open Outbox"}
+      </button>
       <div className="actions">
         {(["rejected", "hold", "shortlist"] as Stage[]).map((stage, i) => (
           <button
@@ -456,8 +469,8 @@ function App({ initial }: { initial: State }) {
     [mobile, menu] = useState(false),
     [notice, say] = useState(""),
     [theme, setTheme] = useState(localStorage.getItem("nj.theme") || "dark");
-  const [lookup, find] = useState(""),
-    [copied, copiedPrompt] = useState(false);
+  const [lookup, find] = useState("");
+  const [outboxDomain, setOutboxDomain] = useState("");
   const timer = useRef(0),
     dirty = useRef(false),
     busy = useRef(false);
@@ -527,18 +540,6 @@ function App({ initial }: { initial: State }) {
   }, []);
   const hour = now.getHours(),
     greeting = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-  const exclusions = Array.from(
-    new Set([
-      ...rows.map((r) => r.domain),
-      ...(state.prior || []).filter((v) => !v.includes("@")),
-    ]),
-  );
-  const promptText = prompt.replace(
-    "[paste list or attach file, otherwise unavailable]",
-    exclusions.length
-      ? exclusions.join(", ") + " (partial local list)"
-      : "unavailable",
-  );
   function notify(msg: string) {
     say(msg);
     clearTimeout(timer.current);
@@ -559,6 +560,7 @@ function App({ initial }: { initial: State }) {
   }
   function nav(i: number, f = "all", b = "") {
     setThread("");
+    setOutboxDomain("");
     go(i);
     filterBy(f);
     scope(b);
@@ -577,8 +579,8 @@ function App({ initial }: { initial: State }) {
     const list = selected && visible.includes(selected) ? visible : rows;
     open(list[(list.indexOf(selected!) + n + list.length) % list.length]);
   }
-  async function act(a: Action) {
-    if (busy.current || (a.kind !== "draft" && !clean())) return;
+  async function perform(a: Action, prepareDomain?: string): Promise<boolean> {
+    if (busy.current || (a.kind !== "draft" && !clean())) return false;
     busy.current = true;
     try {
       const updated = await persist(state, a);
@@ -595,6 +597,10 @@ function App({ initial }: { initial: State }) {
         if (follow) open(follow);
         else show(null);
       }
+      if (prepareDomain) {
+        nav(6);
+        setOutboxDomain(prepareDomain);
+      }
       if (overlay === "Import prospects") show(null);
       notify(
         a.kind === "draft"
@@ -605,11 +611,16 @@ function App({ initial }: { initial: State }) {
               ? "Review updated"
               : updated.activity[0].label.split(" · ")[0],
       );
+      return true;
     } catch (e) {
       alert((e as Error).message);
+      return false;
     } finally {
       busy.current = false;
     }
+  }
+  async function act(a: Action, prepareDomain?: string) {
+    await perform(a, prepareDomain);
   }
   useEffect(() => {
     function handle(e: KeyboardEvent) {
@@ -1138,6 +1149,7 @@ function App({ initial }: { initial: State }) {
           />
         ) : page === 6 ? (
           <Outbox
+            initialDomain={outboxDomain}
             rows={rows}
             gmail={state.gmail}
             refresh={async () => {
@@ -1145,7 +1157,7 @@ function App({ initial }: { initial: State }) {
               save((old) => (fresh.rev >= old.rev ? fresh : old));
             }}
             rev={state.rev}
-            act={act}
+            act={perform}
             open={open}
             browse={() => nav(1)}
           />
@@ -1208,6 +1220,22 @@ function App({ initial }: { initial: State }) {
               key={selected.domain}
               row={selected}
               submit={act}
+              prepare={() => {
+                if (selected.reported || selected.stage === "shortlist") {
+                  if (clean()) {
+                    nav(6);
+                    setOutboxDomain(selected.domain);
+                  }
+                } else
+                  void act(
+                    {
+                      kind: "review",
+                      stage: "shortlist",
+                      domains: [selected.domain],
+                    },
+                    selected.domain,
+                  );
+              }}
               move={move}
               dirty={(v) => (dirty.current = v)}
             />
@@ -1241,36 +1269,7 @@ function App({ initial }: { initial: State }) {
               ))}
             </>
           )}
-          {overlay === "Research prompt" && (
-            <>
-              <h2>Research prompt</h2>
-              <p>
-                Includes {exclusions.length} known domains to exclude. Review
-                before sharing with your research provider.
-              </p>
-              <textarea
-                rows={12}
-                readOnly
-                value={promptText}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-              <button
-                className="primary"
-                onClick={async (e) => {
-                  try {
-                    await navigator.clipboard.writeText(promptText);
-                    copiedPrompt(true);
-                    setTimeout(() => copiedPrompt(false), 2500);
-                  } catch {
-                    alert("Select the text and use Copy.");
-                  }
-                }}
-              >
-                <Clipboard />
-                {copied ? "Copied" : "Copy prompt"}
-              </button>
-            </>
-          )}
+          {overlay === "Research prompt" && <ResearchPrompt state={state} />}
           {overlay === "Preferences" && (
             <>
               <h2>Workspace</h2>
