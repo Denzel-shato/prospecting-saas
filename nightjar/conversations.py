@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr
@@ -260,11 +260,18 @@ def sync(connect,queue,path):
         else:
             results=[]
         with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             for c in contacts.values():
                 db.execute("""INSERT INTO threads(domain,thread_id,original_id) VALUES(?,?,?)
                     ON CONFLICT(domain) DO UPDATE SET thread_id=excluded.thread_id,original_id=excluded.original_id""",
                     (c["domain"],c["thread"],c["ref"]))
+            # Serialize suppression writes with the manual workspace suppression action.
+            # Record before committing replies so a failed ledger write is retried.
             for row in results:
+                if row[3] == "Possible opt-out":
+                    address = db.execute("SELECT email FROM companies WHERE domain=?", (row[1],)).fetchone()[0]
+                    queue.suppression.add(address, reason="opt_out", source="Gmail reply",
+                                          recorded_at=datetime.fromtimestamp(started, timezone.utc).isoformat())
                 if db.execute("INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?,?,?)",row).rowcount:
                     db.execute("UPDATE threads SET paused=1 WHERE domain=?",(row[1],))
             db.execute("INSERT OR REPLACE INTO mailbox VALUES(1,?,NULL)",(started,))
