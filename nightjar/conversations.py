@@ -155,6 +155,24 @@ class TextOnly(HTMLParser):
             self.parts.append(text)
 
 
+def opt_out(body):
+    # Only inspect the new reply, not quoted outreach or signatures.
+    lines = []
+    for line in body.splitlines():
+        if re.match(r"^\s*(?:>|On .+ wrote:|From:|-----Original Message-----|--\s*$)", line, re.I):
+            break
+        lines.append(line)
+    text = " ".join(" ".join(lines).lower().replace("’", "'").split())
+    return bool(re.search(
+        r"(?:^|[.!?;,]\s*|\bplease\s+)(?:unsubscribe(?: me)?|remove me|stop)(?:[.!?,;]|$)"
+        r"|\b(?:unsubscribe me|remove me from (?:your|the) (?:mailing |email )?list|"
+        r"take me off (?:your|the) (?:mailing |email )?list|"
+        r"(?:do not|don't|never) (?:contact|email|message) me(?: again)?|"
+        r"stop (?:emailing|contacting|messaging|sending emails to) me|"
+        r"(?:do not|don't) (?:want|wish) to receive (?:any )?(?:more|further) emails|"
+        r"no (?:more|further) emails)\b", text))
+
+
 def classify(raw, stamp, tid, contacts):
     msg=BytesParser(policy=policy.default).parsebytes(raw)
     sender=parseaddr(str(msg.get("From","")))[1].lower()
@@ -198,7 +216,7 @@ def classify(raw, stamp, tid, contacts):
     if not linked and subject(title)!=subject(known["subject"]):
         # Avoid copying unrelated same-sender correspondence.
         body=""
-    if re.search(r"^(?:unsubscribe|remove me|stop|please (?:remove me|stop emailing me))\b",body.strip(),re.I):
+    if not auto and (linked or subject(title)==subject(known["subject"])) and opt_out(body):
         kind="Possible opt-out"
     yield known["domain"],kind,title,body
 
