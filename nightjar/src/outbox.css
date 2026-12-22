@@ -168,3 +168,42 @@
   margin-top: 20px;
   padding-top: 20px;
 }
+.obdelivery {
+  margin-top: 20px;
+}
+.quickgroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.quickgroup small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.shortlist-table .row {
+  grid-template-columns: 24px minmax(0, 1.3fr) minmax(0, 1fr) minmax(
+      95px,
+      0.55fr
+    ) 84px;
+}
+.short-send {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+.short-send svg {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 720px) {
+  .shortlist-table .row {
+    grid-template-columns: 18px minmax(0, 1fr) 88px 64px;
+  }
+  .short-send {
+    padding: 8px 5px;
+    gap: 3px;
+  }
+}

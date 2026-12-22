@@ -64,6 +64,7 @@ export type State = {
     reply: string;
     daily: number;
     remaining: number;
+    readyRemaining: number;
     footer: string;
     limit: number;
   } | null;
@@ -74,6 +75,12 @@ export type State = {
 };
 export type Action =
   | { kind: "history"; values: string[] }
+  | {
+      kind: "send_shortlisted";
+      items: unknown[];
+      confirm: true;
+      checks_confirmed: true;
+    }
   | { kind: "schedule"; items: unknown[]; due: string; confirm: true }
   | { kind: "cancel_delivery"; job: string }
   | { kind: "suppress"; email: string }
@@ -164,6 +171,7 @@ export async function persist(s: State, a: Action): Promise<State> {
   if (
     a.kind === "history" ||
     a.kind === "schedule" ||
+    a.kind === "send_shortlisted" ||
     a.kind === "restore" ||
     a.kind === "cancel_delivery" ||
     a.kind === "suppress"

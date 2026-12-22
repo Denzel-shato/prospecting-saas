@@ -1,14 +1,11 @@
 import { Delivery } from "./Delivery";
+import { QuickSend, SendGroup, finalBody } from "./QuickSend";
 import { connected, type State } from "./store";
 import { useState } from "react";
 import { Check, ExternalLink, Mail, Undo2 } from "lucide-react";
 import { load, type Action, type Row } from "./store";
 import "./outbox.css";
 
-const tabs = ["Drafts", "Approved", "Sent"];
-function bucket(r: Row) {
-  return r.reported ? 2 : r.approved ? 1 : 0;
-}
 function stamp(s: string) {
   return new Date(s).toLocaleString("en-GB", {
     dateStyle: "medium",
@@ -35,7 +32,14 @@ export function Outbox({
   open: (r: Row) => void;
   browse: () => void;
 }) {
-  const all = rows.filter((r) => r.stage === "shortlist" || r.reported);
+  const all = rows.filter(
+    (r) => r.stage === "shortlist" || r.reported || r.delivery,
+  );
+  const tabs = gmail
+    ? ["Ready to send", "In progress", "Sent"]
+    : ["Drafts", "Approved", "Sent"];
+  const bucket = (r: Row) =>
+    r.reported ? 2 : (gmail ? r.delivery : r.approved) ? 1 : 0;
   const initial = all.find((r) => r.domain === initialDomain);
   const [tab, change] = useState(() =>
     initial
@@ -100,22 +104,10 @@ export function Outbox({
   return (
     <section className="ob">
       <p style={{ color: "var(--sub)" }}>
-        Shortlist → approve the draft →{" "}
         {gmail
-          ? "Prepare delivery and confirm the send."
-          : "Open Gmail, send there and mark sent."}
+          ? "Send one shortlisted email or send them together."
+          : "Shortlist → approve the draft → open Gmail, send there and mark sent."}
       </p>
-      {connected && (
-        <Delivery
-          refresh={refresh}
-          key={rev}
-          gmail={gmail}
-          rows={rows}
-          act={async (a) => {
-            await act(a);
-          }}
-        />
-      )}
       <div className="obbar">
         {tabs.map((title, i) => (
           <button
@@ -132,18 +124,32 @@ export function Outbox({
           <Mail />
           <h3>
             {
-              [
-                "No drafts awaiting approval",
-                "No approved drafts",
-                "No messages marked sent",
-              ][tab]
+              (gmail
+                ? [
+                    "No emails ready to send",
+                    "No deliveries in progress",
+                    "No messages sent",
+                  ]
+                : [
+                    "No drafts awaiting approval",
+                    "No approved drafts",
+                    "No messages marked sent",
+                  ])[tab]
             }
           </h3>
           <button onClick={tab === 0 ? browse : () => navigate(tab - 1)}>
             {
-              ["Shortlist a prospect", "Review drafts", "View approved drafts"][
-                tab
-              ]
+              (gmail
+                ? [
+                    "Shortlist a prospect",
+                    "View ready emails",
+                    "View deliveries",
+                  ]
+                : [
+                    "Shortlist a prospect",
+                    "Review drafts",
+                    "View approved drafts",
+                  ])[tab]
             }
           </button>
         </div>
@@ -163,13 +169,26 @@ export function Outbox({
                   />{" "}
                   All
                 </label>
-                <button
-                  className="outline"
-                  disabled={!selected.length}
-                  onClick={() => decide("approve", selected)}
-                >
-                  Approve selected ({selected.length})
-                </button>
+                {gmail ? (
+                  <SendGroup
+                    rows={list}
+                    selected={selected}
+                    gmail={gmail}
+                    act={act}
+                    done={() => {
+                      pick([]);
+                      change(1);
+                    }}
+                  />
+                ) : (
+                  <button
+                    className="outline"
+                    disabled={!selected.length}
+                    onClick={() => decide("approve", selected)}
+                  >
+                    Approve selected ({selected.length})
+                  </button>
+                )}
               </div>
             )}
             <div className="obscroll">
@@ -225,7 +244,11 @@ export function Outbox({
               </a>{" "}
               · {current.contact.route} · unverified
             </div>
-            <div className="obbody">{current.draft.body}</div>
+            <div className="obbody">
+              {gmail && !current.reported
+                ? finalBody(current, gmail.footer)
+                : current.draft.body}
+            </div>
             <div className="obfoot">
               <small>
                 {current.delivery
@@ -237,15 +260,29 @@ export function Outbox({
                     : "Delivery locked · " + current.delivery.status
                   : current.reported
                     ? "Manually marked sent · " + stamp(current.reported)
-                    : current.approved
-                      ? "Approved " +
-                        stamp(current.approved) +
-                        (gmail
-                          ? " · Use Prepare delivery above."
-                          : " · Check the sender and message in Gmail before sending. Opening Gmail puts the address and draft in the URL.")
-                      : "Approval saves this draft locally. Check prior outreach and opt-outs before sending."}
+                    : gmail
+                      ? "Ready to send"
+                      : current.approved
+                        ? "Approved " +
+                          stamp(current.approved) +
+                          (gmail
+                            ? ""
+                            : " · Check the sender and message in Gmail before sending. Opening Gmail puts the address and draft in the URL.")
+                        : "Approval saves this draft locally. Check prior outreach and opt-outs before sending."}
               </small>
-              {!tab ? (
+              {!tab && gmail ? (
+                <QuickSend
+                  rows={[current]}
+                  gmail={gmail}
+                  act={act}
+                  label="Send email"
+                  done={() => {
+                    select(current.domain);
+                    change(1);
+                    pick([]);
+                  }}
+                />
+              ) : !tab ? (
                 <button
                   className="primary"
                   onClick={() => decide("approve", [current])}
@@ -279,6 +316,19 @@ export function Outbox({
               ) : null}
             </div>
           </article>
+        </div>
+      )}
+      {connected && (
+        <div className="obdelivery">
+          <Delivery
+            refresh={refresh}
+            key={rev}
+            gmail={gmail}
+            rows={rows}
+            act={async (a) => {
+              await act(a);
+            }}
+          />
         </div>
       )}
     </section>

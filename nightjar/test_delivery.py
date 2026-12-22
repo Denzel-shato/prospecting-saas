@@ -51,6 +51,82 @@ class Dispatch(unittest.TestCase):
             return "mock-id"
         return d.tick(server.connect,self.q,sender=fake,token_provider=lambda c:"fake")
 
+    def quick(self, items=None, **overrides):
+        payload = dict(items=[{k: x[k] for k in ("domain","message")}
+                              for x in (self.items if items is None else items)],
+                       confirm=True, checks_confirmed=True)
+        payload.update(overrides)
+        return self.write("send_shortlisted",**payload)
+
+    def test_quick_single_without_approval(self):
+        self.write("revoke",domains=self.domains)
+        data=self.quick(self.items[:1])
+        self.assertEqual(data["edits"]["one.example"]["delivery"]["status"],"scheduled")
+        self.assertNotIn("reported",data["edits"]["one.example"])
+        self.assertEqual(data["gmail"]["readyRemaining"],9)
+        self.assertTrue(self.run_job())
+        self.assertEqual(self.calls,["owner@one.example"])
+        self.assertTrue(server.read()["edits"]["one.example"]["reported"])
+        with self.assertRaises(HTTPException):
+            self.quick(self.items[:1])
+
+    def test_quick_all_splits_without_extra_confirmation(self):
+        self.write("revoke",domains=self.domains)
+        self.q.config=d.replace(self.q.config,per_run_limit=1)
+        data=self.quick()
+        self.assertNotEqual(data["edits"]["one.example"]["delivery"]["job"],
+                            data["edits"]["two.example"]["delivery"]["job"])
+        self.assertEqual(data["gmail"]["readyRemaining"],8)
+        self.assertTrue(self.run_job())
+        self.assertTrue(self.run_job())
+        self.assertFalse(self.run_job())
+        self.assertEqual(set(self.calls),{"owner@one.example","owner@two.example"})
+
+    def test_quick_confirm_stale_and_atomic_rollback(self):
+        self.write("revoke",domains=self.domains)
+        self.q.config=d.replace(self.q.config,per_run_limit=1)
+        for overrides in (dict(confirm=False),dict(checks_confirmed=False)):
+            with self.assertRaises(HTTPException):
+                self.quick(**overrides)
+        self.items[1]["message"]["body"]="stale"
+        with self.assertRaises(HTTPException):
+            self.quick()
+        self.assertFalse(any("approved" in edit or "delivery" in edit
+                             for edit in server.read()["edits"].values()))
+        self.assertFalse(self.run_job())
+
+    def test_quick_holds_duplicates_suppression_and_limits(self):
+        self.write("revoke",domains=self.domains)
+        self.q.config=d.replace(self.q.config,daily_limit=1)
+        with self.assertRaises(HTTPException):
+            self.quick()
+        self.write("review",stage="hold",domains=self.domains[:1])
+        with self.assertRaises(HTTPException):
+            self.quick(self.items[:1])
+        self.write("review",stage="shortlist",domains=self.domains[:1])
+        self.write("suppress",email="owner@one.example")
+        with self.assertRaises(HTTPException):
+            self.quick(self.items[:1])
+        self.quick(self.items[1:])
+        self.assertEqual(server.read()["gmail"]["readyRemaining"],0)
+        with self.assertRaises(HTTPException):
+            self.quick(self.items[1:])
+        self.run_job()
+        self.assertEqual(self.calls,["owner@two.example"])
+
+    def test_quick_checks_prior_history(self):
+        self.write("revoke",domains=self.domains)
+        self.q.ledger.claim("prior","different","owner@one.example",d.now())
+        with self.assertRaises(HTTPException):
+            self.quick()
+        self.assertFalse(self.run_job())
+
+    def test_quick_rejects_manual_sent(self):
+        self.write("report",domains=self.domains[:1])
+        with self.assertRaises(HTTPException):
+            self.quick()
+        self.assertFalse(self.run_job())
+
     def test_single_and_duplicate(self):
         self.schedule(self.items[:1])
         self.assertTrue(self.run_job())

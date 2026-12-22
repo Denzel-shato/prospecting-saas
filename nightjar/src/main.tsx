@@ -5,6 +5,7 @@ import { Conversations } from "./Conversations";
 import { Research } from "./Research";
 import { migrateReview } from "./store";
 import { Outbox } from "./Outbox";
+import { QuickSend, SendGroup, sendable } from "./QuickSend";
 import { Mail } from "lucide-react";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -252,8 +253,12 @@ function Details({
   submit,
   dirty,
   prepare,
+  gmail,
+  send,
 }: {
   row: Row;
+  gmail: State["gmail"];
+  send: (a: Action) => Promise<boolean>;
   prepare: () => void;
   move: (n: number) => void;
   submit: (a: Action) => void;
@@ -326,7 +331,14 @@ function Details({
         {mail ? (
           <>
             {r.reported ? (
-              <p>Marked sent manually. This draft is locked.</p>
+              <p>
+                {r.delivery?.outcome === "sent"
+                  ? "Gmail accepted this email."
+                  : "Marked sent manually."}{" "}
+                This draft is locked.
+              </p>
+            ) : r.delivery ? (
+              <p>Delivery {r.delivery.status}. This draft is locked.</p>
             ) : r.approved ? (
               <p>
                 Saving edits removes approval. Discard any old Gmail drafts
@@ -336,7 +348,7 @@ function Details({
             <label>
               Subject
               <input
-                readOnly={!!r.reported}
+                readOnly={!!r.reported || !!r.delivery}
                 value={draft.subject}
                 maxLength={100}
                 onChange={(e) => update({ ...draft, subject: e.target.value })}
@@ -347,14 +359,14 @@ function Details({
               <textarea
                 rows={12}
                 maxLength={1500}
-                readOnly={!!r.reported}
+                readOnly={!!r.reported || !!r.delivery}
                 value={draft.body}
                 onChange={(e) => update({ ...draft, body: e.target.value })}
               />
             </label>
             <div className="line">
               <button
-                disabled={!!r.reported}
+                disabled={!!r.reported || !!r.delivery}
                 onClick={() => update(r.original.draft)}
               >
                 Restore original
@@ -362,6 +374,8 @@ function Details({
               <button
                 className="primary"
                 disabled={
+                  !!r.reported ||
+                  !!r.delivery ||
                   JSON.stringify(draft) === JSON.stringify(r.draft) ||
                   !draft.body.trim() ||
                   !draft.subject.trim()
@@ -406,18 +420,21 @@ function Details({
           </>
         )}
       </div>
-      <button
-        className="outline"
-        style={{ margin: "8px 0", alignSelf: "flex-start" }}
-        onClick={prepare}
-      >
-        <Mail />{" "}
-        {r.reported
-          ? "View sent email"
-          : r.stage === "shortlist"
-            ? "Open email in Outbox"
-            : "Shortlist & open Outbox"}
-      </button>
+      <div className="line" style={{ margin: "8px 0", flexWrap: "wrap" }}>
+        {gmail &&
+          sendable(r) &&
+          JSON.stringify(draft) === JSON.stringify(r.draft) && (
+            <QuickSend rows={[r]} gmail={gmail} act={send} label="Send email" />
+          )}
+        <button className="outline" onClick={prepare}>
+          <Mail />{" "}
+          {r.reported
+            ? "View sent email"
+            : r.stage === "shortlist"
+              ? "Open email in Outbox"
+              : "Shortlist & open Outbox"}
+        </button>
+      </div>
       <div className="actions">
         {(["rejected", "hold", "shortlist"] as Stage[]).map((stage, i) => (
           <button
@@ -587,6 +604,7 @@ function App({ initial }: { initial: State }) {
       save(updated);
       dirty.current = false;
       pick([]);
+      if (a.kind === "send_shortlisted" && overlay === "Details") show(null);
       if (a.kind === "restore") nav(1);
       if (a.kind === "import") nav(1, "all", a.batch.batch_id);
       if (a.kind === "review") {
@@ -688,7 +706,11 @@ function App({ initial }: { initial: State }) {
     </div>
   );
   const table = (
-    <div className="card table">
+    <div
+      className={
+        "card table" + (page === 3 && state.gmail ? " shortlist-table" : "")
+      }
+    >
       {page === 0 ? (
         <div className="bar">
           <h3>Priority prospects</h3>
@@ -710,6 +732,21 @@ function App({ initial }: { initial: State }) {
                 }}
               />
             </div>
+            {page === 3 &&
+              state.gmail &&
+              (!chosen.length ||
+                visible.some(
+                  (r) => chosen.includes(r.domain) && sendable(r),
+                )) && (
+                <SendGroup
+                  rows={visible.filter(sendable)}
+                  selected={visible.filter(
+                    (r) => chosen.includes(r.domain) && sendable(r),
+                  )}
+                  gmail={state.gmail}
+                  act={perform}
+                />
+              )}
             {page === 1 && (
               <select
                 aria-label="Review status"
@@ -810,11 +847,27 @@ function App({ initial }: { initial: State }) {
             <i />
             {r.reported
               ? "Marked sent"
-              : r.approved
-                ? "Approved"
-                : labels[r.stage]}
+              : r.delivery
+                ? r.delivery.status === "scheduled"
+                  ? "Queued"
+                  : r.delivery.status
+                : state.gmail && sendable(r)
+                  ? "Ready to send"
+                  : r.approved
+                    ? "Approved"
+                    : labels[r.stage]}
           </span>
-          <ChevronRight className="chev" />
+          {page === 3 && state.gmail && sendable(r) ? (
+            <QuickSend
+              rows={[r]}
+              gmail={state.gmail}
+              act={perform}
+              label="Send"
+              compact
+            />
+          ) : (
+            <ChevronRight className="chev" />
+          )}
         </div>
       ))}
       {!visible.length && (
@@ -1018,7 +1071,7 @@ function App({ initial }: { initial: State }) {
                   "Your original research imports",
                   "A history of your workspace changes",
                   state.gmail
-                    ? "Approve drafts and manage scheduled delivery"
+                    ? "Send shortlisted emails individually or together"
                     : "Review shortlisted drafts and send manually in Gmail",
                   "Check new research against past outreach before importing",
                   "Track replies, delivery issues and your next conversations",
@@ -1219,6 +1272,8 @@ function App({ initial }: { initial: State }) {
             <Details
               key={selected.domain}
               row={selected}
+              gmail={state.gmail}
+              send={perform}
               submit={act}
               prepare={() => {
                 if (selected.reported || selected.stage === "shortlist") {

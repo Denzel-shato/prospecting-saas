@@ -82,15 +82,19 @@ def configure(setup=False):
     return queue
 
 
-def info(q):
+def info(q, db=None):
     if not q:
         return None
     c = q.config
     test = owner_result(q)
+    remaining = max(0, c.daily_limit-q.ledger.capacity_used(now()))
+    reserved = 0 if db is None else db.execute("""SELECT count(*) FROM dispatch_member m
+        JOIN dispatch d ON d.id=m.job WHERE d.status IN ('scheduled','sending')
+        AND d.due<=?""",(utc((now()+timedelta(hours=24)).isoformat()),)).fetchone()[0]
     return dict(sender=f"Denzel Shato <{c.sender_email}>", reply=c.reply_to,
                 testDetail=test["detail"], retryTest=test["retry"], apiRecovery=test["apiRecovery"],
                 limit=c.per_run_limit, daily=c.daily_limit, ownerTest=test["status"],
-                remaining=max(0, c.daily_limit-q.ledger.capacity_used(now())), footer=FOOTER)
+                remaining=remaining, readyRemaining=max(0, remaining-reserved), footer=FOOTER)
 
 
 def guard(db, domain):
@@ -107,8 +111,41 @@ def history(q, messages):
                 "Address already queued or attempted in the pilot ledger.")
 
 
+
+def send_shortlisted(db, a, q):
+    """Approve exact shortlisted drafts and queue them atomically, in one confirmed action."""
+    need(q is not None, "Start the local app with --enable-delivery.")
+    need(a.get("confirm") is True and a.get("checks_confirmed") is True,
+         "Confirm the messages and recipient checks before sending.")
+    cfg = info(q, db)
+    rows = a.get("items")
+    need(isinstance(rows,list) and 1<=len(rows)<=cfg["readyRemaining"],
+         "Selection exceeds the available sending capacity. Refresh and select fewer prospects.")
+    domains = []
+    items = []
+    for entry in rows:
+        need(isinstance(entry,dict) and isinstance(entry.get("domain"),str), "Invalid recipient.")
+        domain = entry["domain"]
+        need(domain not in domains, "Duplicate recipient.")
+        domains.append(domain)
+        guard(db,domain)
+        row = db.execute("""SELECT c.stage,o.reported FROM companies c
+            LEFT JOIN outbox o ON o.domain=c.domain WHERE c.domain=?""",(domain,)).fetchone()
+        need(row and row[0]=="shortlist" and not row[1], "Only unsent shortlisted drafts can be sent.")
+        db.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,NULL)",(domain,now().isoformat()))
+        items.append(dict(domain=domain,message=entry.get("message"),checks=dict.fromkeys(CHECKS,True),
+                          source="Operator confirmed published address and recorded contact source"))
+    # The original delivery path checks the exact message, suppression, ledger and signed
+    # approval. All chunks are written in the same workspace transaction or rolled back.
+    for start in range(0,len(items),cfg["limit"]):
+        action(db,dict(kind="schedule",items=items[start:start+cfg["limit"]],due="now",confirm=True),q)
+    return "Confirmed Gmail send · "+", ".join(domains)
+
+
 def action(db, a, q):
     kind = a["kind"]
+    if kind == "send_shortlisted":
+        return send_shortlisted(db,a,q)
     if kind == "cancel_delivery":
         job = a.get("job")
         need(isinstance(job,str) and db.execute(

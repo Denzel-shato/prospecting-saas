@@ -31,6 +31,9 @@ export function Delivery({
   const ready = rows.filter(
     (r) => r.stage === "shortlist" && r.approved && !r.reported && !r.delivery,
   );
+  const unapproved = rows.filter(
+    (r) => r.stage === "shortlist" && !r.approved && !r.reported && !r.delivery,
+  );
   const selected = ready.filter((r) => picked.includes(r.domain));
   const jobs = Array.from(
     new Set(
@@ -47,7 +50,7 @@ export function Delivery({
         </strong>
         {g && (
           <span>
-            {g.remaining} of {g.daily} remaining · rolling 24h
+            {g.readyRemaining} of {g.daily} available now · rolling 24h
           </span>
         )}
       </div>
@@ -66,14 +69,12 @@ export function Delivery({
           </p>
           <div className="obline">
             <button
-              disabled={!ready.length}
-              className="primary"
+              disabled={!ready.length && !unapproved.length}
+              className="outline"
               onClick={() => set(!editing)}
             >
               <Send />
-              {editing
-                ? "Close review"
-                : "Prepare delivery (" + ready.length + ")"}
+              {editing ? "Close review" : "Advanced scheduling"}
             </button>
             {g.retryTest && !editing && (
               <label>
@@ -227,6 +228,42 @@ export function Delivery({
                   act({ kind: "schedule", items, due: when, confirm: true });
               }}
             >
+              {!!unapproved.length && (
+                <details>
+                  <summary>
+                    Approve drafts for scheduled delivery ({unapproved.length})
+                  </summary>
+                  <p>
+                    For sending later only. Immediate sends from Shortlist or
+                    Outbox need no separate approval.
+                  </p>
+                  {unapproved.map((r) => (
+                    <p key={r.domain}>
+                      {r.company} · {r.contact.email}
+                    </p>
+                  ))}
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Approve these " +
+                            unapproved.length +
+                            " drafts for scheduling? Nothing will be sent.",
+                        )
+                      ) {
+                        act({
+                          kind: "approve",
+                          domains: unapproved.map((r) => r.domain),
+                        });
+                      }
+                    }}
+                  >
+                    Approve for scheduling
+                  </button>
+                </details>
+              )}
               <h3>Select up to {g.limit} approved drafts</h3>
               {ready.map((r) => (
                 <label key={r.domain}>

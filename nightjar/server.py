@@ -108,7 +108,7 @@ def snapshot(db):
     for domain,job,due,status,outcome,mid in db.execute("""SELECT m.domain,d.id,d.due,d.status,m.outcome,m.message_id
             FROM dispatch_member m JOIN dispatch d ON d.id=m.job"""):
         edits[domain]["delivery"] = dict(job=job,due=due,status=status,outcome=outcome,messageId=mid)
-    return dict(prior=research.saved(db),gmail=delivery.info(QUEUE),rev=log[0][0] if log else 0, edits=edits,
+    return dict(prior=research.saved(db),gmail=delivery.info(QUEUE,db),rev=log[0][0] if log else 0, edits=edits,
                 batches=[json.loads(b) for b, in db.execute("SELECT original FROM batches ORDER BY rowid DESC")],
                 activity=[dict(label=l,time=t) for _,l,t in log])
 
@@ -123,12 +123,12 @@ def change(db, action, restoring=False):
     kind = action.get("kind")
     if kind=="history":
         return research.add_history(db,action.get("values"))
-    if kind=="schedule":
+    if kind in ("schedule","send_shortlisted"):
         require(isinstance(action.get("items"),list))
         for entry in action["items"]:
             require(isinstance(entry,dict) and isinstance(entry.get("domain"),str))
             research.guard(db,QUEUE,entry["domain"])
-    if kind in ("schedule","cancel_delivery","suppress"):
+    if kind in ("schedule","send_shortlisted","cancel_delivery","suppress"):
         try:
             return delivery.action(db,action,QUEUE)
         except (ValueError,delivery.GmailDeliveryError,delivery.LedgerIntegrityError,OSError):
