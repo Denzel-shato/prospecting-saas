@@ -136,5 +136,55 @@ class Workspace(unittest.TestCase):
             self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
 
 
+    def test_historical_exclusions_and_import(self):
+        self.action("history", values=["old.example", "prior@gmail.com"])
+        with server.closing(server.connect()) as db:
+            exclusions = server.research.exclusions(db, None)
+            self.assertIn("old.example", exclusions["domains"])
+            self.assertIn("prior@gmail.com", exclusions["emails"])
+            for domain, email in [
+                ("old.example", "new@old.example"),
+                ("shop.old.example", "new@shop.old.example"),
+                ("alias.example", "new@old.example"),
+                ("other.example", "prior@gmail.com"),
+            ]:
+                batch = example(domain)
+                batch["batch_id"] = "history-test"
+                batch["items"][0]["contact"]["email"] = email
+                preview = server.research.preview(db, None, batch, server.CHECK)
+                self.assertEqual(preview["rows"][0]["reason"], "Prior contact")
+                with self.assertRaises(HTTPException):
+                    self.action("import", batch=batch)
+            self.assertFalse(server.research.matches(
+                "fresh.example", "different@gmail.com", {"prior@gmail.com"}))
+
+    def test_history_revokes_approval_and_guards_delivery(self):
+        self.action("review", domains=["demo.example"], stage="shortlist")
+        self.action("approve", domains=["demo.example"])
+        self.action("history", values=["demo.example"])
+        state = server.read()
+        self.assertEqual(state["edits"]["demo.example"]["stage"], "hold")
+        self.assertNotIn("approved", state["edits"]["demo.example"])
+        with server.closing(server.connect()) as db:
+            with self.assertRaises(HTTPException):
+                server.research.guard(db, None, "demo.example")
+
+    def test_dispatch_blocks_historical_contact_without_transport(self):
+        self.action("history", values=["demo.example"])
+        with server.closing(server.connect()) as db, db:
+            record = {"message": {"domain": "demo.example", "recipient": "owner@demo.example"}}
+            due = server.delivery.utc(server.delivery.now().isoformat())
+            db.execute("INSERT INTO dispatch VALUES(?,?,?,'scheduled')",
+                       ("test-job", due, json.dumps(record)))
+            db.execute("INSERT INTO dispatch_member VALUES(?,?,'scheduled',NULL)",
+                       ("demo.example", "test-job"))
+        with patch.object(server.delivery, "send_approved") as send:
+            self.assertTrue(server.delivery.tick(server.connect, None))
+            send.assert_not_called()
+        with server.closing(server.connect()) as db:
+            self.assertEqual(db.execute("SELECT status FROM dispatch").fetchone()[0], "blocked")
+            self.assertEqual(db.execute("SELECT outcome FROM dispatch_member").fetchone()[0], "blocked")
+
+
 if __name__ == "__main__":
     unittest.main()
