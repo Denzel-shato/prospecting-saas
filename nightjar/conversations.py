@@ -70,6 +70,14 @@ def request(url,token=None,data=None):
         return json.load(response)
 
 
+def mailbox_identity(address):
+    address = address.strip().lower()
+    local, sep, domain = address.rpartition("@")
+    if sep and domain == "gmail.com":
+        return local.replace(".", "") + "@gmail.com"
+    return address
+
+
 def authorize(queue,path,state,code):
     expires, verifier = PENDING.pop(state,(0,None))
     require(queue and code and expires>time.monotonic(), "Consent expired or cancelled.")
@@ -81,7 +89,7 @@ def authorize(queue,path,state,code):
     profile=request(ROOT+"profile",result["access_token"])
     google_account = profile.get("emailAddress", "").strip().lower()
     configured_account = c.sender_email.strip().lower()
-    if google_account != configured_account:
+    if not google_account or mailbox_identity(google_account) != mailbox_identity(configured_account):
         raise HTTPException(422, "Google authorized " + (google_account or "an account with no email address") + "; ProspectR expects " + configured_account + ". Select the expected account or verify the Gmail sender configuration.")
     with LOCK:
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
