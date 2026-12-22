@@ -126,8 +126,8 @@ def auth_login(data: dict, request: Request):
         raise HTTPException(429, "Too many login attempts. Try again in 15 minutes.")
     LOGIN_ATTEMPTS[address] = attempts
     configured = os.getenv("PROSPECTR_OWNER_PASSWORD", "")
-    if not configured:
-        raise HTTPException(503, "Owner login is not configured on the server.")
+    if len(configured) < 14:
+        raise HTTPException(503, "Set a strong owner password of at least 14 characters in the server environment.")
     supplied = data.get("password")
     if not isinstance(supplied, str) or not 1 <= len(supplied) <= 1024:
         LOGIN_ATTEMPTS[address].append(now)
