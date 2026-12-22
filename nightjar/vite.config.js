@@ -3,6 +3,10 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 import { readFileSync } from "node:fs";
 
 export default defineConfig(({ command }) => {
+  const cloud = process.env.PROSPECTR_CLOUD === "1" || process.env.VERCEL === "1";
+  if (cloud && process.env.NIGHTJAR_PRIVATE_BATCH) {
+    throw new Error("Private prospect batches must never be embedded in cloud builds.");
+  }
   const file = command === "build" && process.env.NIGHTJAR_PRIVATE_BATCH;
   const apiOrigin = process.env.PROSPECTR_API_ORIGIN || "http://127.0.0.1:8765";
   return {
@@ -11,7 +15,7 @@ export default defineConfig(({ command }) => {
       {
         name: "nightjar-dev-server-marker",
         transformIndexHtml(html) {
-          return command === "serve"
+          return command === "serve" || cloud
             ? html.replace("<head>", '<head><meta name="nightjar-server" content="1">')
             : html;
         },
