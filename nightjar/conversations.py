@@ -79,7 +79,10 @@ def authorize(queue,path,state,code):
     require(SCOPE in result.get("scope","").split() and result.get("refresh_token"),
             "Read-only permission missing. Try connecting again.")
     profile=request(ROOT+"profile",result["access_token"])
-    require(profile["emailAddress"].lower()==c.sender_email,"Select the configured Gmail account.")
+    google_account = profile.get("emailAddress", "").strip().lower()
+    configured_account = c.sender_email.strip().lower()
+    if google_account != configured_account:
+        raise HTTPException(422, "Google authorized " + (google_account or "an account with no email address") + "; ProspectR expects " + configured_account + ". Select the expected account or verify the Gmail sender configuration.")
     with LOCK:
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False) as f:
