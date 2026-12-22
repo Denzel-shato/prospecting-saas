@@ -30,7 +30,11 @@ Status: preparation branch only. No production deployment or data movement has o
 - Confirm Vercel project ownership, plan and deployment settings.
 
 ### Stage 1 — Cloud-safe application configuration
-- Add environment-driven API origin/proxy configuration.
+- [x] Add environment-driven Vite API proxy configuration for development.
+- [x] Add a development-only backend-connected marker so Vite uses the FastAPI workspace instead of browser localStorage.
+- [x] Allow explicitly configured frontend origins for JSON API writes.
+- [ ] Add production Vercel rewrite configuration and verify forwarded host/origin behavior.
+- Add environment-driven production API routing.
 - Add production host and forwarded-header handling.
 - Add owner authentication and CSRF protections.
 - Add health/readiness endpoints without exposing secrets.
@@ -60,6 +64,10 @@ Status: preparation branch only. No production deployment or data movement has o
 ## Approved configuration
 
 Owner approved prospectr.denzelshato.com, prospectr-api.denzelshato.com and private single-owner access. Use same-origin Vercel API rewrites as the preferred design; backend must independently authenticate requests. No public deployment until authentication and CSRF tests pass.
+
+## Current implementation note
+
+The migration branch now contains the initial Vite proxy and trusted-origin allowlist changes. These are development plumbing only. The backend still has no owner login/session authentication, and its existing API endpoints must not be exposed to the public internet or deployed behind Vercel yet. The Vercel production marker/rewrite is intentionally not enabled until authentication, CSRF protection, proxy handling and tests are implemented.
 
 ## Remaining prerequisites
 
