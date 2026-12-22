@@ -164,7 +164,7 @@ def opt_out(body):
         lines.append(line)
     text = " ".join(" ".join(lines).lower().replace("’", "'").split())
     return bool(re.search(
-        r"(?:^|[.!?;,]\s*|\bplease\s+)(?:unsubscribe(?: me)?|remove me|stop)(?:[.!?,;]|$)"
+        r"(?:^|[.!?;,]\s*|\bplease\s+)(?:unsubscribe(?: me)?|remove me|stop)(?:\\s+please)?(?:[.!?,;]|$)"
         r"|\b(?:unsubscribe me|remove me from (?:your|the) (?:mailing |email )?list|"
         r"take me off (?:your|the) (?:mailing |email )?list|"
         r"(?:do not|don't|never) (?:contact|email|message) me(?: again)?|"

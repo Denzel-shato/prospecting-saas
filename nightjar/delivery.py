@@ -228,8 +228,15 @@ def tick(connect, q, **transport):
         known = set(research.saved(db))
         recipients = db.execute("""SELECT c.domain,c.email FROM companies c
             JOIN dispatch_member m ON c.domain=m.domain WHERE m.job=?""",(job,)).fetchall()
-        record = json.loads(raw)
-        messages = record.get("messages") or [record["message"]]
+        # Invalid signed records must reach the existing locked hold path,
+        # not crash the scheduler before it claims the job.
+        messages = []
+        try:
+            record = json.loads(raw)
+            if digest([str(q.ledger.path.resolve()),due,record]) == job:
+                messages = record.get("messages") or [record["message"]]
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
         if any(research.matches(domain,email,known) for domain,email in recipients) or any(
                 research.matches(m["domain"],m["recipient"],known) for m in messages):
             db.execute("UPDATE dispatch SET status='blocked' WHERE id=?", (job,))
