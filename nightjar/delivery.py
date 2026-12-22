@@ -222,6 +222,20 @@ def tick(connect, q, **transport):
         if not row:
             return False
         job,due,raw = row
+        # Recheck historical contacts while holding the same write lock used to
+        # claim the dispatch. History imports cannot race a claimed job.
+        import research
+        known = set(research.saved(db))
+        recipients = db.execute("""SELECT c.domain,c.email FROM companies c
+            JOIN dispatch_member m ON c.domain=m.domain WHERE m.job=?""",(job,)).fetchall()
+        record = json.loads(raw)
+        messages = record.get("messages") or [record["message"]]
+        if any(research.matches(domain,email,known) for domain,email in recipients) or any(
+                research.matches(m["domain"],m["recipient"],known) for m in messages):
+            db.execute("UPDATE dispatch SET status='blocked' WHERE id=?", (job,))
+            db.execute("UPDATE dispatch_member SET outcome='blocked' WHERE job=?", (job,))
+            event(db,"Gmail blocked · historical contact · "+job[:8],job)
+            return True
         db.execute("UPDATE dispatch SET status='sending' WHERE id=?", (job,))
         event(db,"Gmail dispatch started · "+job[:8],job)
     status, reason = "hold", "Inspect Gmail Sent and the delivery ledger. No retry."
