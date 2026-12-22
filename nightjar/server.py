@@ -562,7 +562,7 @@ def list_downloads():
 
 @app.post("/api/research/preview")
 def preview_intake(data: dict):
-    batch = research.read_download(data["name"]) if "name" in data else data.get("batch")
+    batch = (research.read_download(data["name"]) if "name" in data else research.parse_csv(data["csv"]) if "csv" in data else data.get("batch"))
     with closing(connect()) as db, db:
         db.execute("BEGIN")
         return research.preview(db,QUEUE,batch,CHECK)

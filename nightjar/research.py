@@ -1,4 +1,6 @@
 """Local research intake. No network lookups, model calls or delivery actions."""
+import csv
+import io
 import json
 import os
 import re
@@ -11,7 +13,7 @@ from fastapi import HTTPException
 from vm1.approval import LedgerIntegrityError, normalize_email
 
 DOWNLOADS = Path.home() / "Downloads"
-FILENAME = re.compile(r"prospects?[-_][a-z0-9_. -]+(?:\([0-9]+\))?\.json", re.I)
+FILENAME = re.compile(r"prospects?[-_][a-z0-9_. -]+(?:\([0-9]+\))?\.(?:json|csv)", re.I)
 DOMAIN = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}")
 SCHEMA = """CREATE TABLE IF NOT EXISTS prior_contacts(value TEXT PRIMARY KEY);"""
 
@@ -168,13 +170,47 @@ def downloads():
 
 
 def read_download(name):
-    check(isinstance(name,str) and FILENAME.fullmatch(name),"Choose a prospects JSON file.")
+    check(isinstance(name,str) and FILENAME.fullmatch(name),"Choose a prospects JSON or CSV file.")
     try:
         fd=os.open(DOWNLOADS/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"rb") as file:
             check(stat.S_ISREG(os.fstat(fd).st_mode),"Choose a regular file.")
             raw=file.read(2000001)
         check(len(raw)<=2000000,"Batch exceeds 2 MB.")
-        return json.loads(raw)
+        return parse_csv(raw.decode("utf-8-sig")) if name.lower().endswith(".csv") else json.loads(raw)
     except (OSError,ValueError,RecursionError):
-        raise HTTPException(422,"Cannot read this batch. Check its JSON or choose another file.") from None
+        raise HTTPException(422,"Cannot read this batch. Check its JSON or CSV or choose another file.") from None
+
+
+def parse_csv(raw):
+    """Convert the shared flat CSV contract to the existing batch schema."""
+    check(isinstance(raw, str), "Choose a CSV text file.")
+    check(len(raw.encode("utf-8")) <= 2000000, "Batch exceeds 2 MB.")
+    columns = json.loads((Path(__file__).resolve().parent / "src/research-csv-columns.json").read_text())
+    try:
+        reader = csv.reader(io.StringIO(raw.removeprefix("\ufeff"), newline=""), strict=True)
+        check(next(reader, None) == columns, "CSV header does not match the verification prompt.")
+        batch = None
+        for number, values in enumerate(reader, 1):
+            check(number <= 20, "Maximum 20 prospects per batch.")
+            check(len(values) == len(columns), f"CSV record {number}: incorrect column count.")
+            row = dict(zip(columns, values))
+            metadata = {key: row.pop(key) for key in columns[:5]}
+            if batch is None:
+                batch = dict(metadata, items=[])
+            check(all(batch[key] == value for key, value in metadata.items()), "CSV batch metadata must match on every row.")
+            check(row["stage"] == "review" and row["contact.route"] == "direct", "Verified CSV accepts direct review prospects only.")
+            item = {}
+            for key, value in row.items():
+                if key == "priority_reason" and not value.strip():
+                    continue
+                if "." in key:
+                    group, field = key.split(".", 1)
+                    item.setdefault(group, {})[field] = value
+                else:
+                    item[key] = value
+            batch["items"].append(item)
+        check(batch is not None, "No approved prospects in this CSV.")
+        return batch
+    except (csv.Error, UnicodeError):
+        raise HTTPException(422, "Malformed CSV. Export UTF-8 with quoted multiline fields.") from None
