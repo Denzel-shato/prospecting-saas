@@ -106,3 +106,5 @@ In the local server edition, open Campaigns. Each imported research batch is one
 Select a company to open Conversations. Postpone a reminder by 1, 3 or 7 days from its due time or now, whichever is later. Mark follow-up sent only after sending it yourself. This closes the reminder and leaves the original send intact. No follow-up email is sent by these controls. Incoming messages and non-Contacted stages pause reminders. When Gmail is disconnected, check the mailbox and opt-outs yourself. Refresh reloads saved results. Use Sync now in Conversations to query Gmail.
 
 Ask Spectre “Open Campaigns” or “What is my reply rate?” for combined results across all batches. The local SQLite workspace stores reminder changes in the followups table. Back up the database with the app stopped. The research JSON export does not include conversation or reminder history.
+
+<!-- Production Pages rebuild: verified research workflow. -->
