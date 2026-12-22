@@ -90,14 +90,16 @@ export function Research({
         input = await input.text();
       }
       const payload =
-        typeof input === "string" ? { batch: JSON.parse(input) } : input;
+        typeof input === "string"
+          ? (input.trimStart().startsWith("{") ? { batch: JSON.parse(input) } : { csv: input })
+          : input;
       const result = await post<Preview>("preview", payload);
       if (id === ticket.current) show(result);
     } catch (e) {
       if (id === ticket.current)
         fail(
           e instanceof SyntaxError
-            ? "Expected a JSON batch file."
+            ? "Invalid JSON batch file."
             : (e as Error).message,
         );
     } finally {
@@ -120,16 +122,21 @@ export function Research({
     ) || [];
   return (
     <div className="research">
+      <section className="card ri riWorkflow">
+        <div><small>01 · DISCOVER</small><h3>Research businesses</h3><p>Choose 1–20 prospects and copy the research prompt.</p></div>
+        <div><small>02 · VERIFY</small><h3>Challenge the findings</h3><p>Use a separate AI conversation to verify and export approved prospects.</p></div>
+        <div><small>03 · IMPORT</small><h3>Review before outreach</h3><p>Upload the CSV below. Nothing is sent automatically.</p></div>
+        <button className="outline" onClick={prompt}><FileText /> Open prompts</button>
+      </section>
       <section className="card ri">
         <div className="obline">
-          <h3>Incoming batches</h3>
+          <h3>03 · Import verified prospects</h3>
           <button className="link" onClick={prompt}>
-            <FileText /> Research prompt
+            <FileText /> Research & verification prompts
           </button>
         </div>
         <p>
-          Download a research batch from ChatGPT. Choose it below to check each
-          company before import.
+          Upload the verified CSV from your second AI conversation. Existing JSON batches are also supported. Every prospect is checked before import.
         </p>
         <label
           className="drop"
@@ -140,10 +147,10 @@ export function Research({
           }}
         >
           <FileJson />
-          Choose or drop a JSON batch
+          Choose or drop a CSV or JSON batch
           <input
             type="file"
-            accept=".json"
+            accept=".csv,.json"
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) inspect(f);
@@ -171,7 +178,7 @@ export function Research({
           </label>
         </div>
         <small>
-          Looks for prospects-*.json filenames. Files stay on this Mac.
+          Looks for prospects-*.csv or prospects-*.json on the server. Choose file to upload from your device.
         </small>
         {warning && <p role="alert">{warning}</p>}
         {files.map((f) => (
@@ -186,10 +193,10 @@ export function Research({
           </button>
         ))}
         <details>
-          <summary>Paste JSON instead</summary>
+          <summary>Paste CSV or JSON instead</summary>
           <textarea
             rows={4}
-            aria-label="Batch JSON"
+            aria-label="Batch CSV or JSON"
             value={raw}
             onChange={(e) => paste(e.target.value)}
           />
