@@ -181,7 +181,7 @@ def action(db, a, q):
         p = next(x for x in json.loads(row[1])["items"] if x["domain"]==domain)
         draft = json.loads(row[0]) if row[0] else p["draft"]
         email = normalize_email(p["contact"]["email"])
-        body = draft["body"]
+        body = re.sub(r"^[ \t]*If you[’\x27]d prefer no further emails from me, just let me know\.[ \t]*(?:\r?\n|$)", "", draft["body"], flags=re.I | re.M).rstrip()
         if not re.search(r"unsubscribe|opt[- ]out|stop receiving",body,re.I):
             body += FOOTER
         expected = dict(domain=domain, recipient=email, subject=draft["subject"], body=body,
