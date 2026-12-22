@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import tempfile
 import unittest
@@ -137,3 +139,73 @@ class ResearchTests(unittest.TestCase):
         self.batch["items"].pop()
         result=self.save("import",batch=self.batch)
         self.assertEqual(len(result["batches"][0]["items"]),20)
+
+    def csv_text(self, batch=None):
+        batch = self.batch if batch is None else batch
+        columns = json.loads((Path(research.__file__).parent / "src/research-csv-columns.json").read_text())
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream)
+        writer.writerow(columns)
+        for item in batch["items"]:
+            row = []
+            for key in columns:
+                if key in batch:
+                    value = batch[key]
+                elif "." in key:
+                    group, field = key.split(".", 1)
+                    value = item[group][field]
+                else:
+                    value = item.get(key, "")
+                row.append(value)
+            writer.writerow(row)
+        return stream.getvalue()
+
+    def test_csv_roundtrip_and_no_delivery(self):
+        self.batch["items"][0]["draft"]["body"] = 'Hello, “team”\nA "quoted" line.\nRegards'
+        raw = "\ufeff" + self.csv_text()
+        result = server.preview_intake({"csv": raw})
+        self.assertEqual(result["batch"], self.batch)
+        self.assertEqual(server.read()["batches"], [])
+        state = self.save("import", batch=result["batch"])
+        self.assertEqual(state["batches"], [self.batch])
+        self.assertEqual(self.q.listing(), [])
+        self.assertTrue(all(not edit.get("approved") for edit in state["edits"].values()))
+
+    def test_csv_bad_header_empty_and_malformed(self):
+        raw = self.csv_text()
+        for invalid in ("wrong,header\n", raw.splitlines()[0]+"\n",
+                        raw.splitlines()[0]+'\n"unterminated', raw+"extra\n"):
+            with self.subTest(raw=invalid[:40]), self.assertRaises(HTTPException):
+                server.preview_intake({"csv": invalid})
+
+    def test_csv_shared_route_and_capacity(self):
+        self.batch["items"][0]["contact"]["route"] = "shared"
+        with self.assertRaises(HTTPException):
+            server.preview_intake({"csv": self.csv_text()})
+        self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(20)]
+        self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 20)
+        self.batch["items"].append(example("extra.example")["items"][0])
+        with self.assertRaises(HTTPException):
+            server.preview_intake({"csv": self.csv_text()})
+
+    def test_csv_exclusions_and_recheck(self):
+        self.save("history", values=["alpha.example"])
+        result = server.preview_intake({"csv": self.csv_text()})
+        self.assertEqual(result["rows"][0]["reason"], "Prior contact")
+        result["batch"]["items"].pop(0)
+        self.q.suppression.add("owner@beta.example", reason="opt_out", source="test", recorded_at="today")
+        with self.assertRaises(HTTPException):
+            self.save("import", batch=result["batch"])
+        self.assertEqual(server.read()["batches"], [])
+
+    def test_csv_download_and_metadata(self):
+        raw = self.csv_text()
+        (self.root/"prospects-03.csv").write_text(raw, encoding="utf-8")
+        self.assertIn("prospects-03.csv", research.downloads())
+        self.assertEqual(research.read_download("prospects-03.csv"), self.batch)
+        rows = list(csv.reader(io.StringIO(raw)))
+        rows[2][1] = "different-batch"
+        stream = io.StringIO()
+        csv.writer(stream).writerows(rows)
+        with self.assertRaises(HTTPException):
+            server.preview_intake({"csv": stream.getvalue()})

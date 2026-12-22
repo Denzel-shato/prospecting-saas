@@ -65,9 +65,9 @@ export function ResearchPrompt({ state }: { state: State }) {
       });
     return () => controller.abort();
   }, [state]);
-  const buildPrompt = (current: History, mode: "research" | "verify" = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", JSON.stringify(schema)) : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
+  const buildPrompt = (current: History, mode: "research" | "verify" = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
-    JSON.stringify(
+    () => JSON.stringify(
       {
         history_coverage: "partial — separately verify earlier outreach",
         delivery_ledger_included: current.ledger,
