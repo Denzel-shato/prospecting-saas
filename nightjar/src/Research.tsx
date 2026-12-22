@@ -124,7 +124,7 @@ export function Research({
     <div className="research">
       <section className="card ri riWorkflow">
         <div><small>01 · DISCOVER</small><h3>Research businesses</h3><p>Choose 1–20 prospects and copy the research prompt.</p></div>
-        <div><small>02 · VERIFY</small><h3>Challenge the findings</h3><p>Use a separate AI conversation to verify and export approved prospects.</p></div>
+        <div><small>02 · VERIFY</small><h3>Challenge the findings</h3><p>Use a separate AI conversation to verify and export shortlisted prospects.</p></div>
         <div><small>03 · IMPORT</small><h3>Review before outreach</h3><p>Upload the CSV below. Nothing is sent automatically.</p></div>
         <button className="outline" onClick={prompt}><FileText /> Open prompts</button>
       </section>
@@ -136,7 +136,7 @@ export function Research({
           </button>
         </div>
         <p>
-          Upload the verified CSV from your second AI conversation. Existing JSON batches are also supported. Every prospect is checked before import.
+          Upload the verified CSV containing all shortlisted prospects. Existing JSON batches are also supported. Every prospect is checked before import.
         </p>
         <label
           className="drop"
@@ -324,10 +324,10 @@ export function Research({
                   </small>
                   <span
                     className={
-                      reason ? "blocked" : p.stage === "hold" ? "held" : "clear"
+                      reason ? "blocked" : "clear"
                     }
                   >
-                    {reason || (p.stage === "hold" ? "Hold" : "To review")}
+                    {reason || "Approved for review"}
                   </span>
                 </label>
                 {!reason && p.priority_reason && (

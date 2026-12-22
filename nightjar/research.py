@@ -199,7 +199,8 @@ def parse_csv(raw):
             if batch is None:
                 batch = dict(metadata, items=[])
             check(all(batch[key] == value for key, value in metadata.items()), "CSV batch metadata must match on every row.")
-            check(row["stage"] == "review" and row["contact.route"] == "direct", "Verified CSV accepts direct review prospects only.")
+            check(row["contact.route"] in ("direct", "shared"), "Contact route must be direct or a published shared inbox.")
+            row["stage"] = "review"
             item = {}
             for key, value in row.items():
                 if key == "priority_reason" and not value.strip():

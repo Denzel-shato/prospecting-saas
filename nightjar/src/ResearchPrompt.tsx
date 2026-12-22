@@ -148,7 +148,7 @@ export function ResearchPrompt({ state }: { state: State }) {
         {loading || copying ? "Refreshing history…" : "Copy research prompt"}
       </button>
       <h2>Verification prompt</h2>
-      <p>Open a separate AI conversation, attach the research report and paste this prompt. Only approved prospects belong in the CSV.</p>
+      <p>Open a separate AI conversation, attach the research report and paste this prompt. Include every shortlisted prospect that passes factual and exclusion checks; do not create a Hold category.</p>
       <textarea rows={10} aria-label="Verification prompt" readOnly value={buildPrompt(history, "verify")} onFocus={(e) => e.currentTarget.select()} />
       <button className="primary" disabled={loading || copying} onClick={() => void copy("verify")}>
         <Clipboard />{copying ? "Refreshing history…" : "Copy verification prompt"}

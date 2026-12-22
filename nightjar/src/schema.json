@@ -40,7 +40,12 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 20,
-      "contains": {"type":"object","required":["priority_reason"]},
+      "contains": {
+        "type": "object",
+        "required": [
+          "priority_reason"
+        ]
+      },
       "minContains": 0,
       "maxContains": 1,
       "uniqueItems": true,
@@ -75,12 +80,14 @@
             "pattern": "\\S"
           },
           "stage": {
-            "enum": [
-              "review",
-              "hold"
-            ]
+            "const": "review"
           },
-          "priority_reason": {"type":"string","minLength":20,"maxLength":350,"pattern":"\\S"},
+          "priority_reason": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 350,
+            "pattern": "\\S"
+          },
           "problem": {
             "type": "string",
             "minLength": 1,
@@ -234,23 +241,23 @@
           }
         },
         "allOf": [
-          {"if":{"required":["priority_reason"]},"then":{"properties":{"stage":{"const":"review"},"contact":{"properties":{"route":{"const":"direct"}}}}}},
           {
             "if": {
-              "properties": {
-                "contact": {
-                  "properties": {
-                    "route": {
-                      "const": "shared"
-                    }
-                  }
-                }
-              }
+              "required": [
+                "priority_reason"
+              ]
             },
             "then": {
               "properties": {
                 "stage": {
-                  "const": "hold"
+                  "const": "review"
+                },
+                "contact": {
+                  "properties": {
+                    "route": {
+                      "const": "direct"
+                    }
+                  }
                 }
               }
             }
