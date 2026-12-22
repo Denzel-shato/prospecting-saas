@@ -1534,6 +1534,11 @@ function Login({ onLogin }: { onLogin: () => void }) {
 const root = createRoot(document.getElementById("root")!);
 async function start() {
   try {
+    if (!connected) {
+      const state = await load();
+      root.render(<App initial={state} />);
+      return;
+    }
     const response = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
     if (!response.ok) throw new Error("Could not verify your session.");
     const session = await response.json();
