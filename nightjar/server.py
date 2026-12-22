@@ -348,9 +348,39 @@ def spectre(data: dict):
     from urllib.request import Request as HttpRequest, urlopen
     import re
     key = spectre_key()
-    model = os.getenv("SPECTRE_MODEL", "")
-    if not key or not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
-        raise HTTPException(503, "Configure Gemini first.")
+    if not key:
+        raise HTTPException(503, "Save your Gemini API key in Preferences first.")
+    # Discover available text-generation models rather than relying on an
+    # environment variable or a retired default model.
+    from urllib.error import HTTPError, URLError
+    from urllib.parse import urlencode
+    try:
+        listing = HttpRequest(
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+            headers={"x-goog-api-key": key})
+        with urlopen(listing, timeout=12, context=ssl.create_default_context(cafile=certifi.where())) as response:
+            available = json.load(response).get("models", [])
+        models = [
+            item["name"].split("/", 1)[-1] for item in available
+            if isinstance(item, dict)
+            and "generateContent" in item.get("supportedGenerationMethods", [])
+            and isinstance(item.get("name"), str)
+            and item["name"].startswith("models/gemini-")
+        ]
+        preferred = os.getenv("SPECTRE_MODEL", "").strip()
+        if preferred in models:
+            model = preferred
+        else:
+            model = next((name for name in (
+                "gemini-2.5-flash-lite", "gemini-2.5-flash",
+                "gemini-2.0-flash-lite", "gemini-2.0-flash")
+                if name in models), next((name for name in models if "flash" in name), models[0] if models else ""))
+        if not model:
+            raise HTTPException(503, "No Gemini text-generation model is available for this API key.")
+    except HTTPError as error:
+        raise HTTPException(502, "Gemini model discovery returned HTTP " + str(error.code) + ".") from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "Could not discover available Gemini text models.") from None
     question = data.get("question")
     if not isinstance(question, str) or not 0 < len(question) <= 600:
         raise HTTPException(400, "Invalid question")
@@ -383,8 +413,12 @@ def spectre(data: dict):
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError()
             return {"answer": answer[:1500]}
+    except HTTPError as error:
+        if error.code == 429:
+            raise HTTPException(429, "Gemini text quota or rate limit reached (HTTP 429).") from None
+        raise HTTPException(502, "Gemini text request failed for " + model + " (HTTP " + str(error.code) + ").") from None
     except (OSError, ValueError, IndexError, KeyError, TypeError):
-        raise HTTPException(502, "Analysis unavailable") from None
+        raise HTTPException(502, "Gemini returned no usable text response for " + model + ".") from None
 
 
 @app.get("/api/workspace")
