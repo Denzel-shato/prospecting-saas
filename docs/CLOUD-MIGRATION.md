@@ -34,6 +34,10 @@ Status: preparation branch only. No production deployment or data movement has o
 - [x] Add a development-only backend-connected marker so Vite uses the FastAPI workspace instead of browser localStorage.
 - [x] Allow explicitly configured frontend origins for JSON API writes.
 - [ ] Add production Vercel rewrite configuration and verify forwarded host/origin behavior.
+- [x] Add owner login/logout endpoints with scrypt password verification, hashed random session tokens, 12-hour expiry and login throttling.
+- [x] Protect API endpoints behind the owner session and enforce exact Origin checks on writes.
+- [x] Add an owner sign-in screen and sign-out control.
+- [x] Add tests for session expiry and password hashing.
 - Add environment-driven production API routing.
 - Add production host and forwarded-header handling.
 - Add owner authentication and CSRF protections.
@@ -67,7 +71,7 @@ Owner approved prospectr.denzelshato.com, prospectr-api.denzelshato.com and priv
 
 ## Current implementation note
 
-The migration branch now contains the initial Vite proxy and trusted-origin allowlist changes. These are development plumbing only. The backend still has no owner login/session authentication, and its existing API endpoints must not be exposed to the public internet or deployed behind Vercel yet. The Vercel production marker/rewrite is intentionally not enabled until authentication, CSRF protection, proxy handling and tests are implemented.
+The migration branch contains Vite proxying, backend-connected development mode, trusted-origin checks, owner login/logout, signed-by-randomness opaque session cookies stored by hash, session expiry, login throttling, and a sign-in screen. The password is configured through the server environment and verified with scrypt; it is never stored in the workspace database. Writes require JSON content type and an exact allowed Origin. These controls are an initial implementation, not yet a security-reviewed production release. Add production reverse-proxy configuration, forwarded-host validation, explicit CSRF tests, secure secret provisioning and integration tests before exposing the backend.
 
 ## Remaining prerequisites
 
