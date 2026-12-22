@@ -200,6 +200,7 @@ def parse_csv(raw):
                 batch = dict(metadata, items=[])
             check(all(batch[key] == value for key, value in metadata.items()), "CSV batch metadata must match on every row.")
             check(row["contact.route"] in ("direct", "shared"), "Contact route must be direct or a published shared inbox.")
+            check(row["stage"] in ("review", "hold"), "Invalid research stage.")
             row["stage"] = "review"
             item = {}
             for key, value in row.items():

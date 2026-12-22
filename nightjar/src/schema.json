@@ -80,7 +80,10 @@
             "pattern": "\\S"
           },
           "stage": {
-            "const": "review"
+            "enum": [
+              "review",
+              "hold"
+            ]
           },
           "priority_reason": {
             "type": "string",

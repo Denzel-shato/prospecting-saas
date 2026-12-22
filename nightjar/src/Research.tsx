@@ -324,10 +324,10 @@ export function Research({
                   </small>
                   <span
                     className={
-                      reason ? "blocked" : "clear"
+                      reason ? "blocked" : p.stage === "hold" ? "held" : "clear"
                     }
                   >
-                    {reason || "Approved for review"}
+                    {reason || (p.stage === "hold" ? "Legacy hold" : "Approved for review")}
                   </span>
                 </label>
                 {!reason && p.priority_reason && (
