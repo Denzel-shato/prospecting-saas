@@ -104,3 +104,17 @@ class Spectre(unittest.TestCase):
         with self.assertRaises(HTTPException) as exc:
             server.live_token()
         self.assertEqual(exc.exception.status_code, 429)
+
+    @patch("server.connect", side_effect=AssertionError("No workspace access"))
+    @patch("server.spectre_key", return_value="mock")
+    @patch("server.gemini_text", return_value={"answer":"Test"})
+    def test_general_follow_up(self, generate, key, connect):
+        server.spectre({"scope":"general", "domain":"private.example",
+                        "question":"tell me about the tv show",
+                        "history":[{"question":"what do you think about rick and morty",
+                                    "answer":"An animated science-fiction comedy."}]})
+        prompt = generate.call_args.args[1]
+        self.assertEqual([c["role"] for c in prompt["contents"]], ["user","model","user"])
+        self.assertNotIn("private.example", json.dumps(prompt))
+        self.assertIn("rick and morty", json.dumps(prompt))
+        connect.assert_not_called()

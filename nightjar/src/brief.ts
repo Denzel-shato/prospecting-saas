@@ -322,3 +322,15 @@ export function brief(
     };
   return { row: r, text: r.company + ". " + detail };
 }
+
+// Default to ordinary conversation. Only route explicit workspace requests,
+// record matches and selected-company follow-ups through the local analyst.
+export function workspaceQuestion(input: string, rows: Row[], selected: boolean) {
+  const q = norm(input).replace(/^(hey )?(spectre|specter) /, "");
+  if (/^(please )?(open|navigate to|go to|switch to|pull up|bring up|find|look up|take me to|send|approve|reject|schedule|delete|cancel|import|mark|edit|remove)\b/.test(q)) return true;
+  if (pages.some(p => new RegExp("^("+p+")$").test(q))) return true;
+  if (/\b(prospectr|workspace|prospects?|leads?|pipeline|outbox|inbox|shortlist(ed)?|batches|follow ups?|mailbox|replied|replies|approval|scheduled|drafts?|on hold|review queue|to review|recent activity|next prospect|brief me|catch me up|who should i review|who.*first|what s next|whats next|what is next|whats going on|what is going on|how many companies)\b/.test(q)) return true;
+  if (/^(summary|status|priority|what happened|what changed|what next|where am i)$/.test(q)) return true;
+  if (selected && /\b(their|they|them|this company|this record|this business|risks?|caveat|contact|evidence|decision maker|opportunity|pitch|delivery status|email address|worth contacting|why this one)\b/.test(q)) return true;
+  return matches(q, rows).length > 0;
+}

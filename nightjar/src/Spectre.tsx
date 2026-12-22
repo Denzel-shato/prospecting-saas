@@ -16,7 +16,7 @@ import {
 import { Detective } from "./Detective";
 import { connected, type State, type Row } from "./store";
 import type { Mailbox } from "./Conversations";
-import { brief, type Answer } from "./brief";
+import { brief, workspaceQuestion, type Answer } from "./brief";
 import "./spectre.css";
 
 export function Launcher({ launch }: { launch: () => void }) {
@@ -56,6 +56,7 @@ type Props = {
 export function Spectre(props: Props) {
   const call = useRef<ReturnType<typeof startLive> | null>(null);
   const wave = useRef<HTMLDivElement>(null);
+  const conversation = useRef<{question:string;answer:string}[]>([]);
   const latest = useRef(props);
   latest.current = props;
   const [mini, fold] = useState(false),
@@ -243,8 +244,11 @@ export function Spectre(props: Props) {
     warn("");
     const ctrl = new AbortController();
     request.current = ctrl;
+    const general = connected && cloud.current && !exact &&
+      !workspaceQuestion(q, latest.current.rows, !!latest.current.current);
+    if (!general) conversation.current = [];
     let box: Mailbox | undefined;
-    if (connected) {
+    if (connected && !general) {
       const timeout = setTimeout(() => ctrl.abort(), 2200);
       try {
         const res = await fetch("/api/mail", { signal: ctrl.signal });
@@ -256,7 +260,7 @@ export function Spectre(props: Props) {
     }
     if (id !== serial.current) return;
     const { rows, state, current, page, navigate } = latest.current;
-    const a = exact
+    const a: Answer = general ? {text:"I couldn’t get a reply from Gemini. Please try again."} : exact
       ? ({ row: exact, text: exact.company + ". " + exact.problem } as Answer)
       : brief(q, rows, state, current, page, connected, box);
     if (a.row || a.page !== undefined) {
@@ -267,6 +271,7 @@ export function Spectre(props: Props) {
     }
     if (
       cloud.current &&
+      (general || (
       a.page === undefined &&
       !exact &&
       !/^(pull up|open|find|show me|go to|switch to|brief me)|contact|draft|repl(y|ies|ied)|follow.up|outbox|sent|delivery|mailbox|approval|scheduled|activity|pipeline|status|who.*first/i.test(
@@ -277,6 +282,7 @@ export function Spectre(props: Props) {
       connected &&
       !a.choices &&
       !a.text.startsWith("I can inspect")
+      ))
     ) {
       const pending = new AbortController();
       request.current = pending;
@@ -286,7 +292,8 @@ export function Spectre(props: Props) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: pending.signal,
-          body: JSON.stringify({
+          body: JSON.stringify(general ? { scope: "general", question: q, history: conversation.current } : {
+            scope: "workspace",
             question: q,
             domain: a.row?.domain || current?.domain || "",
             page,
@@ -297,9 +304,12 @@ export function Spectre(props: Props) {
           throw Error(typeof error.detail === "string" ? error.detail : "Gemini returned HTTP " + res.status);
         }
         a.text = (await res.json()).answer;
+        if (general && id === serial.current) {
+          conversation.current = [...conversation.current.slice(-5), {question:q, answer:a.text}];
+        }
       } catch (error) {
         if (id === serial.current)
-          warn((error instanceof Error && error.name === "AbortError" ? "Gemini request timed out." : error instanceof Error ? error.message : "Gemini unavailable.") + " Using local lookup.");
+          warn((error instanceof Error && error.name === "AbortError" ? "Gemini request timed out." : error instanceof Error ? error.message : "Gemini unavailable.") + (general ? "" : " Using local lookup."));
       } finally {
         clearTimeout(timeout);
       }
@@ -491,7 +501,7 @@ export function Spectre(props: Props) {
           ? live
             ? "Mic on · Speak to interrupt · Tap mic to stop"
             : typing
-              ? "Gemini analysis · Local commands"
+              ? "Gemini chat · Local commands"
               : "Tap mic to start Gemini Live"
           : mode === "Speaking"
             ? "Tap mic to interrupt"
@@ -509,6 +519,7 @@ export function Spectre(props: Props) {
             onChange={(e) => {
               stop();
               warn("");
+              conversation.current = [];
               cloud.current = e.target.checked;
               enable(cloud.current);
             }}
