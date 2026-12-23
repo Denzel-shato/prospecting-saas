@@ -238,7 +238,7 @@
                 "type": "string",
                 "minLength": 1,
                 "pattern": "\\S",
-                "maxLength": 1500
+                "maxLength": 3500
               }
             }
           }
