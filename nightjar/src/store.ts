@@ -41,6 +41,7 @@ export type Batch = {
   items: Prospect[];
 };
 type Approval = {
+  communication?: "ready" | "awaiting";
   delivery?: {
     status: string;
     due: string;
