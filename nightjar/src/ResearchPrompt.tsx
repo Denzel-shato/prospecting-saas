@@ -4,6 +4,8 @@ import { connected, rowsOf, type State } from "./store";
 import "./prompt-studio.css";
 import template from "./prompt.txt?raw";
 import verification from "./verification.txt?raw";
+import communication from "./communication.txt?raw";
+type PromptMode = "research" | "verify" | "communication";
 import schema from "./schema.json";
 import csvColumns from "./research-csv-columns.json";
 
@@ -66,7 +68,7 @@ export function ResearchPrompt({ state }: { state: State }) {
       });
     return () => controller.abort();
   }, [state]);
-  const buildPrompt = (current: History, mode: "research" | "verify" = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
+  const buildPrompt = (current: History, mode: PromptMode = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : mode === "communication" ? communication : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
     () => JSON.stringify(
       {
@@ -80,11 +82,11 @@ export function ResearchPrompt({ state }: { state: State }) {
       2,
     ),
   );
-  const [mode, setMode] = useState<"research" | "verify">("research");
+  const [mode, setMode] = useState<PromptMode>("research");
   const [expanded, setExpanded] = useState(false);
   const preview = useRef<HTMLTextAreaElement>(null);
   const prompt = buildPrompt(history, mode);
-  const copy = async (mode: "research" | "verify", download = false) => {
+  const copy = async (mode: PromptMode, download = false) => {
           setCopying(true);
           note("");
           try {
@@ -110,7 +112,7 @@ export function ResearchPrompt({ state }: { state: State }) {
             }
             try {
               await navigator.clipboard.writeText(full);
-              note(mode === "verify" ? "Verification prompt copied" : "Research prompt copied");
+              note(mode === "communication" ? "Communication prompt copied" : mode === "verify" ? "Verification prompt copied" : "Research prompt copied");
             } catch {
               note("History refreshed. Use Select all and your keyboard copy shortcut.");
             }
@@ -131,17 +133,18 @@ export function ResearchPrompt({ state }: { state: State }) {
       <nav className="psTabs" aria-label="Prompt stages">
         <button type="button" aria-pressed={mode === "research"} disabled={copying} onClick={() => { setMode("research"); note(""); }}>01 · Discovery</button>
         <button type="button" aria-pressed={mode === "verify"} disabled={copying} onClick={() => { setMode("verify"); note(""); }}>02 · Verification</button>
+        <button type="button" aria-pressed={mode === "communication"} disabled={copying} onClick={() => { setMode("communication"); note(""); }}>03 · Communication</button>
       </nav>
       <div className="psMeta">
-        <label>Target per batch: <strong>{size} prospects</strong>
+        {mode !== "communication" && <label>Target per batch: <strong>{size} prospects</strong>
           <input type="range" min={1} max={20} step={1} aria-label="Target per batch" value={size} disabled={copying}
             onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount", String(count)); note(""); }} />
-        </label>
+        </label>}
         <small>{history.domains.length} excluded domains · {history.sent} recorded sends · {history.emails.length} known addresses</small>
         <small>{history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable.")} Earlier manual outreach must be imported under Research inbox → Contact history.</small>
-        <small>{mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
+        <small>{mode === "communication" ? "Attach the discovery report, verification report and verified CSV in a new AI conversation. Review outputs manually until outreach import is available." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
       </div>
-      <textarea ref={preview} aria-label={mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
+      <textarea ref={preview} aria-label={mode === "communication" ? "Communication prompt" : mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
       <footer className="psFooter">
         <small role="status">{message || `${prompt.length.toLocaleString()} characters · UTF-8`}</small>
         <div className="psActions">
