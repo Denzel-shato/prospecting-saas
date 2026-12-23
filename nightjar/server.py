@@ -121,6 +121,22 @@ def require(ok):
 def change(db, action, restoring=False):
     require(isinstance(action, dict))
     kind = action.get("kind")
+    if kind == "communication_import":
+        entries = action.get("items")
+        require(isinstance(entries,list) and 0 < len(entries) <= 500)
+        seen = set()
+        for entry in entries:
+            require(isinstance(entry,dict))
+            domain = entry.get("domain")
+            require(isinstance(domain,str) and domain not in seen)
+            seen.add(domain)
+            row = db.execute("SELECT batch,email,stage FROM companies WHERE domain=?", (domain,)).fetchone()
+            require(row and row[0] == entry.get("batch_id") and row[1] == entry.get("email") and row[2] in ("review","shortlist"))
+            require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
+            require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
+            research.guard(db,QUEUE,domain)
+            change(db,dict(kind="draft",domain=domain,draft=entry.get("draft")))
+        return f"Imported {len(entries)} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
     if kind in ("schedule","send_shortlisted"):
