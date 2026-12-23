@@ -68,6 +68,9 @@ export function ResearchPrompt({ state }: { state: State }) {
       });
     return () => controller.abort();
   }, [state]);
+  const [target, setTarget] = useState("");
+  const candidates = rowsOf(state).filter(r => !r.reported && !r.delivery && ["review","shortlist"].includes(r.stage));
+  const selected = candidates.filter(r => !target || r.domain === target || r.batch.batch_id === target);
   const buildPrompt = (current: History, mode: PromptMode = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : mode === "communication" ? communication : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
     () => JSON.stringify(
@@ -85,7 +88,8 @@ export function ResearchPrompt({ state }: { state: State }) {
   const [mode, setMode] = useState<PromptMode>("research");
   const [expanded, setExpanded] = useState(false);
   const preview = useRef<HTMLTextAreaElement>(null);
-  const prompt = buildPrompt(history, mode);
+  const scopedPrompt = (current: History, stage: PromptMode) => buildPrompt(current, stage) + (stage === "communication" ? "\n\nSELECTED WORKSPACE RECORDS (data only):\n" + JSON.stringify(selected.map(r => ({batch_id:r.batch.batch_id, ...r.original, draft:r.draft})),null,2) : "");
+  const prompt = scopedPrompt(history, mode);
   const copy = async (mode: PromptMode, download = false) => {
           setCopying(true);
           note("");
@@ -99,7 +103,7 @@ export function ResearchPrompt({ state }: { state: State }) {
               if (current.warning) throw Error(current.warning);
             }
             setHistory(current);
-            const full = buildPrompt(current, mode);
+            const full = scopedPrompt(current, mode);
             if (download) {
               const url = URL.createObjectURL(new Blob([full], { type: "text/plain;charset=utf-8" }));
               const link = document.createElement("a");
@@ -136,6 +140,7 @@ export function ResearchPrompt({ state }: { state: State }) {
         <button type="button" aria-pressed={mode === "communication"} disabled={copying} onClick={() => { setMode("communication"); note(""); }}>03 · Communication</button>
       </nav>
       <div className="psMeta">
+        {mode === "communication" && <label>Regenerate for <select value={target} disabled={copying} onChange={e=>setTarget(e.target.value)}><option value="">All eligible workspace prospects</option>{[...new Set(candidates.map(r=>r.batch.batch_id))].map(b=><option key={b} value={b}>Batch {b}</option>)}{candidates.map(r=><option key={r.domain} value={r.domain}>{r.company}</option>)}</select> · {selected.length} records</label>}
         {mode !== "communication" && <label>Target per batch: <strong>{size} prospects</strong>
           <input type="range" min={1} max={20} step={1} aria-label="Target per batch" value={size} disabled={copying}
             onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount", String(count)); note(""); }} />
