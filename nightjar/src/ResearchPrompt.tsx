@@ -30,8 +30,8 @@ function localHistory(state: State): History {
 export function ResearchPrompt({ state }: { state: State }) {
   const [size, setSize] = useState(() =>
     {
-      const stored = Number(localStorage.getItem("pr.researchCount"));
-      return Number.isInteger(stored) && stored >= 1 && stored <= 20 ? stored : 10;
+      const stored = Number(localStorage.getItem("pr.researchCount.v2"));
+      return Number.isInteger(stored) && stored >= 1 && stored <= 50 ? stored : 30;
     },
   );
   const [history, setHistory] = useState(() => localHistory(state));
@@ -110,15 +110,15 @@ export function ResearchPrompt({ state }: { state: State }) {
       <h2>Research prompt</h2>
       <label>
         Target per batch: <strong>{size} prospects</strong>{" "}
-        <input type="range" min={1} max={20} step={1}
+        <input type="range" min={1} max={50} step={1}
           aria-label="Target per batch" value={size} disabled={copying}
           onChange={(e) => {
             const count = Number(e.target.value);
             setSize(count);
-            localStorage.setItem("pr.researchCount", String(count));
+            localStorage.setItem("pr.researchCount.v2", String(count));
             note("");
           }} />
-        <small>1–20</small>
+        <small>1–50</small>
       </label>
       <p>
         <strong>{history.domains.length} excluded domains</strong> ·{" "}

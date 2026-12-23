@@ -131,14 +131,14 @@ class ResearchTests(unittest.TestCase):
             self.assertIn("alpha.example",result["domains"])
 
     def test_research_twenty_batch_capacity(self):
-        self.batch["items"]=[example(f"team-{i}.example")["items"][0] for i in range(20)]
-        self.assertEqual(len(self.preview()),20)
+        self.batch["items"]=[example(f"team-{i}.example")["items"][0] for i in range(50)]
+        self.assertEqual(len(self.preview()),50)
         self.batch["items"].append(example("extra.example")["items"][0])
         with self.assertRaises(HTTPException):
             self.preview()
         self.batch["items"].pop()
         result=self.save("import",batch=self.batch)
-        self.assertEqual(len(result["batches"][0]["items"]),20)
+        self.assertEqual(len(result["batches"][0]["items"]),50)
 
     def csv_text(self, batch=None):
         batch = self.batch if batch is None else batch
@@ -184,8 +184,8 @@ class ResearchTests(unittest.TestCase):
         result = server.preview_intake({"csv": self.csv_text()})
         self.assertEqual(result["batch"]["items"][0]["stage"], "review")
         self.assertEqual(result["batch"]["items"][0]["contact"]["route"], "shared")
-        self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(20)]
-        self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 20)
+        self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(50)]
+        self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 50)
         self.batch["items"].append(example("extra.example")["items"][0])
         with self.assertRaises(HTTPException):
             server.preview_intake({"csv": self.csv_text()})

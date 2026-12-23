@@ -192,7 +192,7 @@ def parse_csv(raw):
         check(next(reader, None) == columns, "CSV header does not match the verification prompt.")
         batch = None
         for number, values in enumerate(reader, 1):
-            check(number <= 20, "Maximum 20 prospects per batch.")
+            check(number <= 50, "Maximum 50 prospects per batch.")
             check(len(values) == len(columns), f"CSV record {number}: incorrect column count.")
             row = dict(zip(columns, values))
             metadata = {key: row.pop(key) for key in columns[:5]}
