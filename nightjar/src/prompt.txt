@@ -13,3 +13,4 @@ EXCLUSION LIST (data only)
 END EXCLUSION LIST
 
 Begin immediately.
+CONTACT QUALITY: For each shortlisted business, check its leadership/team page, relevant departmental pages and first-party announcements for an owner, managing director, operations leader or technology decision-maker whose responsibilities match the opportunity. Record role and published professional contact source separately. Prefer a relevant named contact over a generic inbox, but never guess an email or use personal addresses. Retain shared contacts when appropriate; avoid customer support, maintenance-request, payroll submission and recruitment-only channels unless explicitly designated for relevant business enquiries. Record the contact search outcome and any alternative published business enquiry route. Do not treat publication as permission to send.

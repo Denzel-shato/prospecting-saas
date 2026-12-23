@@ -61,8 +61,7 @@ def configure(setup=False):
         raise GmailDeliveryError("Missing GMAIL_CLIENT_SECRET. Run the Desktop OAuth sync helper.")
     if config.sender_email != "denzelshato.business@gmail.com":
         raise GmailDeliveryError("Check GMAIL_SENDER_EMAIL.")
-    config = replace(config, database_path=str((data / config.database_path).resolve()),
-                     daily_limit=min(10, config.daily_limit), per_run_limit=min(5, config.per_run_limit))
+    config = replace(config, database_path=str((data / config.database_path).resolve()))
     path = Path(config.database_path)
     suppression = path.with_name("suppression.jsonl")
     if setup and not path.exists() and not suppression.exists():

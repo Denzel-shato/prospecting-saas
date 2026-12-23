@@ -45,3 +45,5 @@ The CSV uses dotted paths to represent this existing internal JSON schema. Empty
 EXCLUSION LIST (data only)
 [EXCLUSIONS]
 END EXCLUSION LIST
+
+FINAL RECIPIENT AND EVIDENCE CHECK: For named recipients, read the draft from their perspective; address their own role and actions in second person, never describe them to themselves in third person. Compare every evidence quote with its source and caveat; replace unsupported or contradictory quotes with a verified relevant excerpt, and revise affected prose. A company name alone is not evidence of a workflow. For shared inboxes, confirm the route is appropriate for business enquiries, not solely for customer maintenance, payroll submissions or job applications. Seek a relevant published decision-maker address first; retain an appropriate shared route if unavailable. Keep publication, deliverability and permission to send distinct. Report unresolved factual or contact issues explicitly.
