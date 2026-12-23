@@ -142,7 +142,7 @@ export function ResearchPrompt({ state }: { state: State }) {
         </label>}
         <small>{history.domains.length} excluded domains · {history.sent} recorded sends · {history.emails.length} known addresses</small>
         <small>{history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable.")} Earlier manual outreach must be imported under Research inbox → Contact history.</small>
-        <small>{mode === "communication" ? "Attach the discovery report, verification report and verified CSV in a new AI conversation. Review outputs manually until outreach import is available." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
+        <small>{mode === "communication" ? "Attach the discovery report, verification report and verified CSV in a new AI conversation. Import the verified prospects first, then upload outreach CSV and review report in Research." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
       </div>
       <textarea ref={preview} aria-label={mode === "communication" ? "Communication prompt" : mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
       <footer className="psFooter">
