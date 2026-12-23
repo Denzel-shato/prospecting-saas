@@ -74,6 +74,7 @@ export type State = {
   rev: number;
 };
 export type Action =
+  | { kind: "communication_import"; items: { batch_id: string; domain: string; email: string; draft: Draft; score: number }[] }
   | { kind: "history"; values: string[] }
   | {
       kind: "send_shortlisted";
@@ -169,6 +170,7 @@ export async function persist(s: State, a: Action): Promise<State> {
     return res.json();
   }
   if (
+    a.kind === "communication_import" ||
     a.kind === "history" ||
     a.kind === "schedule" ||
     a.kind === "send_shortlisted" ||
