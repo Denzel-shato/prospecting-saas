@@ -84,6 +84,7 @@ def connect():
             domain TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL COLLATE NOCASE,
             batch TEXT NOT NULL REFERENCES batches(id), name TEXT NOT NULL,
             stage TEXT NOT NULL, draft TEXT);
+        CREATE TABLE IF NOT EXISTS communication_required(domain TEXT PRIMARY KEY REFERENCES companies(domain), score INTEGER);
         CREATE TABLE IF NOT EXISTS outbox(
             domain TEXT PRIMARY KEY REFERENCES companies(domain),
             approved TEXT NOT NULL, reported TEXT);
@@ -101,6 +102,8 @@ def snapshot(db):
         edits[domain] = {"stage": stage}
         if draft:
             edits[domain]["draft"] = json.loads(draft)
+    for domain, score in db.execute("SELECT domain,score FROM communication_required"):
+        edits[domain]["communication"] = "ready" if score is not None else "awaiting"
     for domain, approved, reported in db.execute("SELECT domain,approved,reported FROM outbox"):
         edits[domain]["approved"] = approved
         if reported:
@@ -136,6 +139,7 @@ def change(db, action, restoring=False):
             require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
             research.guard(db,QUEUE,domain)
             change(db,dict(kind="draft",domain=domain,draft=entry.get("draft")))
+            db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
         return f"Imported {len(entries)} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
@@ -144,6 +148,7 @@ def change(db, action, restoring=False):
         for entry in action["items"]:
             require(isinstance(entry,dict) and isinstance(entry.get("domain"),str))
             research.guard(db,QUEUE,entry["domain"])
+            require(not db.execute("SELECT 1 FROM communication_required WHERE domain=? AND score IS NULL",(entry["domain"],)).fetchone())
     if kind in ("schedule","send_shortlisted","cancel_delivery","suppress"):
         try:
             return delivery.action(db,action,QUEUE)
@@ -185,6 +190,8 @@ def change(db, action, restoring=False):
             require(not item["domain"].startswith("www."))
             db.execute("INSERT INTO companies VALUES(?,?,?,?,?,NULL)",
                        (item["domain"], item["contact"]["email"], batch["batch_id"], item["company"], item["stage"]))
+            if not restoring:
+                db.execute("INSERT INTO communication_required VALUES(?,NULL)",(item["domain"],))
         return f"Imported {len(batch['items'])} prospects"
     if kind in ("approve", "revoke", "report"):
         domains = action.get("domains")
@@ -195,6 +202,7 @@ def change(db, action, restoring=False):
             delivery.guard(db,domain)
             if kind == "approve":
                 research.guard(db,QUEUE,domain)
+                require(not db.execute("SELECT 1 FROM communication_required WHERE domain=? AND score IS NULL",(domain,)).fetchone())
                 row = db.execute("""SELECT c.stage,c.draft,b.original FROM companies c
                     JOIN batches b ON b.id=c.batch WHERE c.domain=?""",(domain,)).fetchone()
                 require(row and row[0]=="shortlist")
@@ -228,6 +236,7 @@ def change(db, action, restoring=False):
     require(not db.execute("SELECT 1 FROM outbox WHERE domain=? AND reported IS NOT NULL",(domain,)).fetchone())
     db.execute("DELETE FROM outbox WHERE domain=?", (domain,))
     require(db.execute("UPDATE companies SET draft=? WHERE domain=?", (json.dumps(draft),domain)).rowcount == 1)
+    db.execute("UPDATE communication_required SET score=NULL WHERE domain=?",(domain,))
     return "Draft saved · "+domain
 
 
