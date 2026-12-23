@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { State, Action, Batch } from "./store";
 import "./research.css";
+import { CommunicationImport } from "./CommunicationImport";
 
 type Preview = {
   batch: Batch;
@@ -283,6 +284,7 @@ export function Research({
           </details>
         )}
       </section>
+      <CommunicationImport state={state} act={act} />
       {preview && (
         <section className="card ri riReview">
           <div className="obline">
