@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { Clipboard } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Clipboard, Download, Maximize2, Minimize2 } from "lucide-react";
 import { connected, rowsOf, type State } from "./store";
+import "./prompt-studio.css";
 import template from "./prompt.txt?raw";
 import verification from "./verification.txt?raw";
 import schema from "./schema.json";
@@ -79,8 +80,11 @@ export function ResearchPrompt({ state }: { state: State }) {
       2,
     ),
   );
-  const prompt = buildPrompt(history);
-  const copy = async (mode: "research" | "verify") => {
+  const [mode, setMode] = useState<"research" | "verify">("research");
+  const [expanded, setExpanded] = useState(false);
+  const preview = useRef<HTMLTextAreaElement>(null);
+  const prompt = buildPrompt(history, mode);
+  const copy = async (mode: "research" | "verify", download = false) => {
           setCopying(true);
           note("");
           try {
@@ -93,11 +97,22 @@ export function ResearchPrompt({ state }: { state: State }) {
               if (current.warning) throw Error(current.warning);
             }
             setHistory(current);
+            const full = buildPrompt(current, mode);
+            if (download) {
+              const url = URL.createObjectURL(new Blob([full], { type: "text/plain;charset=utf-8" }));
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `prospectr-${mode}-prompt.txt`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              note("Prompt downloaded");
+              return;
+            }
             try {
-              await navigator.clipboard.writeText(buildPrompt(current, mode));
+              await navigator.clipboard.writeText(full);
               note(mode === "verify" ? "Verification prompt copied" : "Research prompt copied");
             } catch {
-              note("History refreshed. Select the appropriate updated prompt and use Copy.");
+              note("History refreshed. Use Select all and your keyboard copy shortcut.");
             }
           } catch (error) {
             note(error instanceof Error ? error.message : "Could not refresh history.");
@@ -106,54 +121,35 @@ export function ResearchPrompt({ state }: { state: State }) {
           }
         };
   return (
-    <>
-      <h2>Research prompt</h2>
-      <label>
-        Target per batch: <strong>{size} prospects</strong>{" "}
-        <input type="range" min={1} max={20} step={1}
-          aria-label="Target per batch" value={size} disabled={copying}
-          onChange={(e) => {
-            const count = Number(e.target.value);
-            setSize(count);
-            localStorage.setItem("pr.researchCount", String(count));
-            note("");
-          }} />
-        <small>1–20</small>
-      </label>
-      <p>
-        <strong>{history.domains.length} excluded domains</strong> ·{" "}
-        {history.sent} recorded sends · {history.emails.length} known addresses.
-      </p>
-      <p>
-        {history.warning ||
-          (history.ledger
-            ? "Delivery attempts, queued contacts and opt-outs included."
-            : "Only workspace and imported history included. Delivery ledger unavailable while Gmail delivery is off.")}{" "}
-        Earlier manual outreach must be imported under Research inbox → Contact
-        history.
-      </p>
-      <textarea
-        rows={12}
-        aria-label="Research prompt"
-        readOnly
-        value={prompt}
-        onFocus={(e) => e.currentTarget.select()}
-      />
-      <button
-        className="primary"
-        disabled={loading || copying}
-        onClick={() => void copy("research")}
-      >
-        <Clipboard />
-        {loading || copying ? "Refreshing history…" : "Copy research prompt"}
-      </button>
-      <h2>Verification prompt</h2>
-      <p>Open a separate AI conversation, attach the research report and paste this prompt. Only approved prospects belong in the CSV.</p>
-      <textarea rows={10} aria-label="Verification prompt" readOnly value={buildPrompt(history, "verify")} onFocus={(e) => e.currentTarget.select()} />
-      <button className="primary" disabled={loading || copying} onClick={() => void copy("verify")}>
-        <Clipboard />{copying ? "Refreshing history…" : "Copy verification prompt"}
-      </button>
-      <small role="status">{message}</small>
-    </>
+    <section className={"promptStudio" + (expanded ? " expanded" : "")}>
+      <header className="psHeader">
+        <div><small>RESEARCH WORKSPACE</small><h2>Prompt Studio</h2></div>
+        <button type="button" onClick={() => setExpanded(!expanded)} aria-label={expanded ? "Exit expanded view" : "Expand prompt studio"}>
+          {expanded ? <Minimize2 /> : <Maximize2 />}
+        </button>
+      </header>
+      <nav className="psTabs" aria-label="Prompt stages">
+        <button type="button" aria-pressed={mode === "research"} disabled={copying} onClick={() => { setMode("research"); note(""); }}>01 · Discovery</button>
+        <button type="button" aria-pressed={mode === "verify"} disabled={copying} onClick={() => { setMode("verify"); note(""); }}>02 · Verification</button>
+      </nav>
+      <div className="psMeta">
+        <label>Target per batch: <strong>{size} prospects</strong>
+          <input type="range" min={1} max={20} step={1} aria-label="Target per batch" value={size} disabled={copying}
+            onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount", String(count)); note(""); }} />
+        </label>
+        <small>{history.domains.length} excluded domains · {history.sent} recorded sends · {history.emails.length} known addresses</small>
+        <small>{history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable.")} Earlier manual outreach must be imported under Research inbox → Contact history.</small>
+        <small>{mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
+      </div>
+      <textarea ref={preview} aria-label={mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
+      <footer className="psFooter">
+        <small role="status">{message || `${prompt.length.toLocaleString()} characters · UTF-8`}</small>
+        <div className="psActions">
+          <button type="button" disabled={loading || copying} onClick={() => { preview.current?.focus(); preview.current?.select(); }}>Select all</button>
+          <button type="button" disabled={loading || copying} onClick={() => void copy(mode, true)}><Download /> Download</button>
+          <button type="button" className="primary" disabled={loading || copying} onClick={() => void copy(mode)}><Clipboard />{loading || copying ? "Refreshing history…" : "Copy entire prompt"}</button>
+        </div>
+      </footer>
+    </section>
   );
 }
