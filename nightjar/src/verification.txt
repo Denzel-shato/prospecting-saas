@@ -4,7 +4,7 @@ Independently verify every company, workflow, exact evidence quote, source URL, 
 
 APPROVE only a commercially suitable business with a specific evidenced workflow, credible opportunity, named decision-maker, published direct work address and no decisive counter-evidence. HOLD shared inboxes or material uncertainties. REJECT unsupported opportunities, duplicates and unsuitable businesses. Record reasoning and corrected URLs for every verdict in a verification report. Do not pad.
 
-For approved prospects only, draft a personalized 70–110 word plain-text email, with one verified observation, a specific discovery question, Denzel Shato and denzelshato.com signature, and no duplicate unsubscribe footer (ProspectR handles its delivery footer). No free audit, unsupported claims or promised ROI. Do not send anything.
+For approved prospects only, populate draft.subject with "Awaiting communication review" and draft.body with "Preliminary record only. Generate the final email using Prompt 03." These are schema compatibility placeholders, not sendable emails. No free audit, unsupported claims or promised ROI. Do not send anything.
 
 Create a downloadable UTF-8 CSV named prospects-YYYY-MM-DD-NN.csv. Use exactly this header in this order:
 [CSV_HEADER]
