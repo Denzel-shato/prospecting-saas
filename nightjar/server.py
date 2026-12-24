@@ -211,6 +211,11 @@ def change(db, action, restoring=False):
         entries = action.get("items")
         require(isinstance(entries,list) and 0 < len(entries) <= 500)
         seen = set()
+        imported = 0
+        blocked = []
+        # Resolve the delivery/history index once. If the ledger is unavailable,
+        # fail closed before changing any draft.
+        history_index = research.sources(db,QUEUE)
         for entry in entries:
             require(isinstance(entry,dict))
             domain = entry.get("domain")
@@ -221,10 +226,18 @@ def change(db, action, restoring=False):
             require(entry.get("status") == "ready")
             require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
             require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
-            research.guard(db,QUEUE,domain)
+            reason = research.conflict(domain,row[1],history_index)
+            if reason:
+                blocked.append(f"{domain}: {reason}")
+                continue
             change(db,dict(kind="draft",domain=domain,draft=entry.get("draft")))
             db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
-        return f"Imported {len(entries)} communication drafts"
+            imported += 1
+        if blocked and not imported:
+            require(False, "No drafts imported; contact-history restrictions: " + "; ".join(blocked)[:1200])
+        if blocked:
+            return f"Imported {imported} communication drafts; skipped {len(blocked)} blocked prospect(s): " + "; ".join(blocked)[:1200]
+        return f"Imported {imported} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
     if kind in ("schedule","send_shortlisted"):
