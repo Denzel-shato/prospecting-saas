@@ -308,7 +308,7 @@ def change(db, action, restoring=False):
         if blocked and not imported:
             raise HTTPException(422, "No drafts imported; protected records were skipped: " + "; ".join(blocked)[:1200])
         if blocked:
-            return f"Imported {imported} communication drafts; skipped {len(blocked)} protected prospect(s): " + "; ".join(blocked)[:1200]
+            return f"Imported {imported} communication drafts; skipped {len(blocked)} blocked prospect(s): " + "; ".join(blocked)[:1200]
         return f"Imported {imported} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
