@@ -83,7 +83,7 @@ export function ResearchPrompt({ state }: { state: State }) {
     () => JSON.stringify(
       mode === "communication"
           ? {
-              instruction: "Phase 3 input is ONLY the attached verified Phase 2 CSV and its supporting discovery/verification reports. Do not include, enumerate or infer prospects from the ProspectR workspace. ProspectR enforces contact-history, suppression and delivery restrictions deterministically during import and sending; do not embed workspace history lists here.",
+              instruction: "Continue the same ChatGPT conversation used for Phase 1 and Phase 2. Use the discovery report and verified Phase 2 CSV already generated earlier in this conversation. Do not ask the user to attach, download, paste or re-upload those files. Do not include, enumerate or infer prospects from the ProspectR workspace. ProspectR enforces contact-history, suppression and delivery restrictions deterministically during import and sending; do not embed workspace history lists here.",
             }
           : {
             history_coverage: "partial — separately verify earlier outreach",
@@ -153,14 +153,14 @@ export function ResearchPrompt({ state }: { state: State }) {
         <button type="button" aria-pressed={mode === "communication"} disabled={copying} onClick={() => { setMode("communication"); note(""); }}>03 · Communication</button>
       </nav>
       <div className="psMeta">
-        {mode === "communication" && <small>Phase 3 uses the verified CSV you attach in your AI conversation. It does not append or enumerate workspace prospects.</small>}
+        {mode === "communication" && <small>Run Phase 1, Phase 2 and Phase 3 in the same ChatGPT conversation. Phase 3 uses the Phase 2 results already in that conversation; no re-upload is needed.</small>}
         {mode !== "communication" && <label>Target per batch: <strong>{size} prospects</strong>
           <input type="range" min={1} max={50} step={1} aria-label="Target per batch" value={size} disabled={copying}
             onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount.v3", String(count)); note(""); }} />
         </label>}
         <small>{mode === "communication" ? "Contact-history and sending safeguards are enforced by ProspectR at import/send time." : `${history.domains.length} excluded domains · ${history.sent} recorded sends · ${history.emails.length} known addresses`}</small>
         <small>{mode !== "communication" && (history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable."))} {mode !== "communication" && "Earlier manual outreach must be imported under Research inbox → Contact history."}</small>
-        <small>{mode === "communication" ? "Attach the discovery report, verification report and verified CSV in a new AI conversation. Import the verified prospects first, then upload outreach CSV and review report in Research." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
+        <small>{mode === "communication" ? "Stay in the same AI conversation for all three prompts. Import the Phase 2 verified prospects CSV into ProspectR, then import the Phase 3 outreach CSV and review report." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
       </div>
       <textarea ref={preview} aria-label={mode === "communication" ? "Communication prompt" : mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
       <footer className="psFooter">
