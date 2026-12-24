@@ -87,26 +87,52 @@ def sources(db,queue):
 
 
 def exclusions(db, queue):
-    """Return only identifiers for the user's research prompt, not private mail."""
+    """Return discovery exclusions plus a separately attributable communication history.
+
+    Workspace membership is useful for deduplication, but is not evidence that a
+    company was contacted. Communication prompts must use communication_history,
+    never the broader domains/emails fields.
+    """
     values = set(saved(db))
+    workspace = set()
+    contacted = set(saved(db))
+    opted_out = set()
     sent = 0
     for domain, email, reported in db.execute("""
         SELECT c.domain,c.email,o.reported FROM companies c
         LEFT JOIN outbox o ON c.domain=o.domain"""):
+        workspace.update((domain, email.lower()))
         values.update((domain, email.lower()))
-        sent += bool(reported)
+        if reported:
+            contacted.update((domain, email.lower()))
+            sent += 1
     ledger = False
     warning = None
     if queue:
         try:
             known, previous, suppressed = sources(db, queue)
             values.update(known | previous | suppressed)
+            contacted.update(known | previous)
+            opted_out.update(suppressed)
             ledger = True
         except HTTPException:
             warning = "Delivery history could not be read. Check the ledger before using the prompt."
-    return dict(domains=sorted(v for v in values if "@" not in v),
-                emails=sorted(v for v in values if "@" in v), sent=sent,
-                ledger=ledger, warning=warning)
+    # Preserve the historical combined fields for discovery/verification deduplication.
+    # Communication receives only actual prior-contact/opt-out evidence.
+    return dict(
+        domains=sorted(v for v in values if "@" not in v),
+        emails=sorted(v for v in values if "@" in v),
+        sent=sent,
+        ledger=ledger,
+        warning=warning,
+        communication_history=dict(
+            domains=sorted(v for v in contacted if "@" not in v),
+            emails=sorted(v for v in contacted if "@" in v),
+            opted_out_emails=sorted(opted_out),
+        ),
+        workspace_domains=sorted(v for v in workspace if "@" not in v),
+        workspace_emails=sorted(v for v in workspace if "@" in v),
+    )
 
 
 def conflict(domain,email,index):
