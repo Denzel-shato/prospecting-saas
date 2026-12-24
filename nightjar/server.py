@@ -214,30 +214,98 @@ def change(db, action, restoring=False):
         seen = set()
         imported = 0
         blocked = []
-        # Resolve the delivery/history index once. If the ledger is unavailable,
-        # fail closed before changing any draft.
+        # Contact-history, suppression and delivery checks remain authoritative.
+        # Phase 3 is self-contained: no Phase 2 batch/email identity comparison.
         history_index = research.sources(db,QUEUE)
         for entry in entries:
             require(isinstance(entry,dict))
             domain = entry.get("domain")
+            email = entry.get("email")
+            batch_id = entry.get("batch_id")
+            draft = entry.get("draft")
             require(isinstance(domain,str) and domain not in seen)
+            require(isinstance(email,str) and isinstance(batch_id,str))
+            require(isinstance(draft,dict) and isinstance(draft.get("subject"),str) and isinstance(draft.get("body"),str))
             seen.add(domain)
-            row = db.execute("SELECT batch,email,stage FROM companies WHERE domain=?", (domain,)).fetchone()
-            require(row and row[0] == entry.get("batch_id") and row[1] == entry.get("email") and row[2] in ("review","shortlist"))
             require(entry.get("status") == "ready")
             require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
-            require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
-            reason = research.conflict(domain,row[1],history_index)
+            require(draft["subject"].strip() and len(draft["subject"]) <= 100
+                    and not set("\\r\\n").intersection(draft["subject"])
+                    and draft["body"].strip() and len(draft["body"]) <= 1500)
+            if db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone():
+                blocked.append(f"{domain}: delivery already queued or in progress")
+                continue
+            row = db.execute("SELECT batch,email,stage FROM companies WHERE domain=?", (domain,)).fetchone()
+            if row and row[2] not in ("review","shortlist"):
+                blocked.append(f"{domain}: prospect is on hold or rejected")
+                continue
+            if db.execute("SELECT 1 FROM outbox WHERE domain=? AND reported IS NOT NULL", (domain,)).fetchone():
+                blocked.append(f"{domain}: already marked sent")
+                continue
+            reason = research.conflict(domain,email,history_index)
             if reason:
                 blocked.append(f"{domain}: {reason}")
                 continue
-            change(db,dict(kind="draft",domain=domain,draft=entry.get("draft")))
-            db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
+            duplicate_email = db.execute("SELECT domain FROM companies WHERE email=? COLLATE NOCASE AND domain<>?", (email,domain)).fetchone()
+            if duplicate_email:
+                blocked.append(f"{domain}: email address is already assigned to {duplicate_email[0]}")
+                continue
+            if row:
+                # Domain is the stable key. Refresh the recipient from the final CSV,
+                # while preserving the original prospect's research record and stage.
+                if row[1].lower() != email.lower():
+                    db.execute("UPDATE companies SET email=? WHERE domain=?", (email,domain))
+                    batch_row = db.execute("SELECT id,original FROM batches WHERE id=?", (row[0],)).fetchone()
+                    if batch_row:
+                        original = json.loads(batch_row[1])
+                        for item in original.get("items",[]):
+                            if item.get("domain")==domain:
+                                item.setdefault("contact",{})["email"] = email
+                        db.execute("UPDATE batches SET original=? WHERE id=?", (json.dumps(original),row[0]))
+                change(db,dict(kind="draft",domain=domain,draft=draft))
+                db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
+            else:
+                # A Phase 3-only import has no research evidence. Store a clearly
+                # labelled communication-only record so the draft is usable without
+                # inventing company facts or requiring a separate Phase 2 upload.
+                internal_batch = "COMM-" + batch_id
+                batch_row = db.execute("SELECT original FROM batches WHERE id=?", (internal_batch,)).fetchone()
+                if batch_row:
+                    original = json.loads(batch_row[0])
+                else:
+                    original = dict(version="1.0",batch_id=internal_batch,
+                                    research_date=datetime.now(timezone.utc).date().isoformat(),
+                                    researcher="ProspectR communication import",history_check="partial",items=[])
+                local = email.split("@",1)[0].lower()
+                shared_names = {"info","admin","hello","contact","enquiries","enquiry","sales","support","office","team","orders","reception"}
+                route = "shared" if local in shared_names else "direct"
+                homepage = "https://" + domain + "/"
+                item = dict(
+                    company=domain,domain=domain,country="Not supplied in Phase 3 CSV",
+                    stage="review",problem="Not supplied in Phase 3 communication import.",
+                    evidence=dict(quote="Phase 2 evidence was not included in this communication-only import.",
+                                  url=homepage,period="Not supplied",consequence="Not supplied",scale="Not supplied"),
+                    contact=dict(name="Contact not specified",role="Not specified",role_url=homepage,
+                                 email=email,email_url=homepage,route=route,status="published_unverified"),
+                    opportunity=dict(hypothesis="Not supplied in Phase 3 CSV.",
+                                     lower_cost_option="Review existing systems before proposing custom work.",
+                                     caveat="This record was created from a communication-only import; original research evidence is not attached.",
+                                     check="Review the source research before making further commercial claims."),
+                    draft=draft)
+                original["items"] = [i for i in original.get("items",[]) if i.get("domain") != domain]
+                original["items"].append(item)
+                if batch_row:
+                    db.execute("UPDATE batches SET original=? WHERE id=?", (json.dumps(original),internal_batch))
+                else:
+                    db.execute("INSERT INTO batches VALUES(?,?)",(internal_batch,json.dumps(original)))
+                db.execute("INSERT INTO companies VALUES(?,?,?,?,?,?)",
+                           (domain,email,internal_batch,domain,"review",json.dumps(draft)))
+                db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
             imported += 1
         if blocked and not imported:
-            require(False, "No drafts imported; contact-history restrictions: " + "; ".join(blocked)[:1200])
+            raise HTTPException(422, "No drafts imported; protected records were skipped: " + "; ".join(blocked)[:1200])
         if blocked:
-            return f"Imported {imported} communication drafts; skipped {len(blocked)} blocked prospect(s): " + "; ".join(blocked)[:1200]
+            return f"Imported {imported} communication drafts; skipped {len(blocked)} protected prospect(s): " + "; ".join(blocked)[:1200]
         return f"Imported {imported} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
