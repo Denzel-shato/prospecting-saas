@@ -108,7 +108,7 @@ export function ResearchPrompt({ state }: { state: State }) {
           note("");
           try {
             let current = localHistory(state);
-            if (connected) {
+            if (connected && mode !== "communication") {
               const response = await fetch("/api/research/exclusions", { cache: "no-store" });
               if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
               current = await response.json() as History;
