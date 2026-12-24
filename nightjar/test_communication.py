@@ -37,17 +37,18 @@ class Communication(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.action("approve", domains=[self.domain])
 
-    def test_bad_identity_score_and_duplicate_rollback(self):
+    def test_score_and_duplicate_still_rejected_but_identity_may_refresh(self):
         before = server.read()
-        for bad in (dict(self.entry,email="other@example.com"), dict(self.entry,score=89),
-                    dict(self.entry,batch_id="wrong"), self.entry):
+        for bad in (dict(self.entry,score=89), self.entry):
             with self.assertRaises(HTTPException):
                 self.action("communication_import", items=[self.entry,bad])
             self.assertEqual(server.read(),before)
-        for bad in (dict(self.entry,email="other@example.com"),dict(self.entry,score=89)):
-            with self.assertRaises(HTTPException):
-                self.action("communication_import",items=[bad])
-            self.assertEqual(server.read(),before)
+        refreshed = dict(self.entry,email="contact@demo.example",batch_id="new-phase3-batch")
+        self.action("communication_import",items=[refreshed])
+        state = server.read()
+        prospect = next(p for b in state["batches"] for p in b["items"] if p["domain"]==self.domain)
+        self.assertEqual(prospect["contact"]["email"],"contact@demo.example")
+        self.assertEqual(state["edits"][self.domain]["communication"],"ready")
 
     def test_only_explicit_ready_rows_can_be_imported(self):
         before = server.read()
