@@ -15,6 +15,11 @@ type History = {
   sent: number;
   ledger: boolean;
   warning?: string;
+  communication_history?: {
+    domains: string[];
+    emails: string[];
+    opted_out_emails: string[];
+  };
 };
 function localHistory(state: State): History {
   const rows = rowsOf(state);
@@ -23,11 +28,18 @@ function localHistory(state: State): History {
     ...(state.prior || []),
   ];
   const unique = [...new Set(values.map((v) => v.toLowerCase()))].sort();
+  const contacted = rows.filter((r) => r.reported).flatMap((r) => [r.domain, r.contact.email.toLowerCase()]);
+  const prior = [...(state.prior || []), ...contacted];
   return {
     domains: unique.filter((v) => !v.includes("@")),
     emails: unique.filter((v) => v.includes("@")),
     sent: rows.filter((r) => r.reported).length,
     ledger: false,
+    communication_history: {
+      domains: [...new Set(prior.filter((v) => !v.includes("@")))].sort(),
+      emails: [...new Set(prior.filter((v) => v.includes("@")))].sort(),
+      opted_out_emails: [],
+    },
   };
 }
 export function ResearchPrompt({ state }: { state: State }) {
@@ -72,13 +84,25 @@ export function ResearchPrompt({ state }: { state: State }) {
   const buildPrompt = (current: History, mode: PromptMode = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : mode === "communication" ? communication : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
     () => JSON.stringify(
-      {
-        history_coverage: "partial — separately verify earlier outreach",
-        delivery_ledger_included: current.ledger,
-        warning: current.warning || undefined,
-        excluded_domains: current.domains,
-        excluded_work_emails: current.emails,
-      },
+      mode === "communication"
+        ? {
+            history_coverage: "partial — separately verify earlier outreach",
+            delivery_ledger_included: current.ledger,
+            warning: current.warning || undefined,
+            previously_contacted_domains: current.communication_history?.domains || [],
+            previously_contacted_emails: current.communication_history?.emails || [],
+            opted_out_emails: current.communication_history?.opted_out_emails || [],
+            instruction: "These are contact-history exclusions only. Workspace membership is not contact history. Selected workspace records appended to this prompt are the communication task scope and must not be excluded merely because they appear in the workspace.",
+          }
+        : {
+            history_coverage: "partial — separately verify earlier outreach",
+            delivery_ledger_included: current.ledger,
+            warning: current.warning || undefined,
+            excluded_domains: current.domains,
+            excluded_work_emails: current.emails,
+            workspace_domains: current.domains,
+            workspace_emails: current.emails,
+          },
       null,
       2,
     ),
