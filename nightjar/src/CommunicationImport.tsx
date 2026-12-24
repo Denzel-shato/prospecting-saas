@@ -61,6 +61,7 @@ function inspect(raw: string): Entry[] {
     seen.add(domain);
     if (!/^\d{1,3}$/.test(score) || Number(score)>100 || !["ready","hold"].includes(status)) throw Error("Invalid score or status.");
     if (status === "ready" && (Number(score)<90 || !subject.trim() || subject.length>100 || /[\r\n]/.test(subject) || !body.trim() || body.length>1500)) throw Error("Invalid ready draft: "+domain);
+    if (status === "hold" && (subject.trim() || body.trim())) throw Error("Held rows must have blank subject and body: "+domain);
     return {batch_id,domain,email,draft:{subject,body},score:Number(score),status};
   });
 }
