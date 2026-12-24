@@ -5,6 +5,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from starlette.requests import Request
+import hashlib
+import secrets
+import time
 import server
 
 
@@ -39,6 +43,27 @@ class Workspace(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.original = example()
         server.write(dict(rev=0, action=dict(kind="import", batch=self.original)))
+
+    def test_owner_session_tokens_are_hashed_and_expire(self):
+        token = secrets.token_hex(32)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        now = int(time.time())
+        with server.closing(server.session_db()) as db, db:
+            db.execute("INSERT INTO owner_sessions(token_hash,expires,created) VALUES(?,?,?)", (digest, now + 60, now))
+        request = Request({"type": "http", "headers": [(b"cookie", (server.SESSION_COOKIE + "=" + token).encode())]})
+        self.assertTrue(server.current_session(request))
+        self.assertFalse(server.current_session(Request({"type":"http","headers":[]})))
+        with server.closing(server.session_db()) as db, db:
+            db.execute("UPDATE owner_sessions SET expires=? WHERE token_hash=?", (now - 1, digest))
+        self.assertFalse(server.current_session(request))
+
+    def test_password_hash_is_salted_and_not_plaintext(self):
+        salt = hashlib.sha256(b"prospectr-owner-password-v1").digest()[:16]
+        hashed = server.owner_password_hash("a-long-test-password", salt)
+        self.assertEqual(len(hashed), 32)
+        self.assertNotEqual(hashed, b"a-long-test-password")
+        self.assertEqual(hashed, server.owner_password_hash("a-long-test-password", salt))
+        self.assertNotEqual(hashed, server.owner_password_hash("different-password", salt))
 
     def test_review_preserves_input_across_connections(self):
         server.write(dict(rev=1, action=dict(kind="review", domains=["demo.example"], stage="hold")))
