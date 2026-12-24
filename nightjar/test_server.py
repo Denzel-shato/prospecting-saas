@@ -22,6 +22,14 @@ def example(domain="demo.example"):
     return batch
 
 
+def review_communication(write, batch, *domains):
+    """Import scored communication results for the batch's own drafts, via the production action."""
+    write("communication_import", items=[
+        dict(batch_id=batch["batch_id"], domain=p["domain"], email=p["contact"]["email"],
+             score=95, draft=p["draft"])
+        for p in batch["items"] if not domains or p["domain"] in domains])
+
+
 class Workspace(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -77,6 +85,7 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.action("approve", domains=domains)
         self.action("review", domains=domains, stage="shortlist")
+        review_communication(self.action, self.original)
         before = server.read()
         with self.assertRaises(HTTPException):
             self.action("approve", domains=domains+["missing.example"])
@@ -89,9 +98,13 @@ class Workspace(unittest.TestCase):
     def test_draft_and_stage_invalidate_approval(self):
         domains = ["demo.example"]
         self.action("review", domains=domains, stage="shortlist")
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
         self.assertNotIn("approved", server.read()["edits"][domains[0]])
+        with self.assertRaises(HTTPException):
+            self.action("approve", domains=domains)
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("review", domains=domains, stage="hold")
         self.assertNotIn("approved", server.read()["edits"][domains[0]])
@@ -101,6 +114,7 @@ class Workspace(unittest.TestCase):
         self.action("review", domains=domains, stage="shortlist")
         with self.assertRaises(HTTPException):
             self.action("report", domains=domains)
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("report", domains=domains)
         self.assertIn("reported", server.read()["edits"][domains[0]])

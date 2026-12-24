@@ -10,7 +10,7 @@ from fastapi import HTTPException
 import server
 import delivery
 import research
-from test_server import example
+from test_server import example, review_communication
 
 
 class ResearchTests(unittest.TestCase):
@@ -67,10 +67,12 @@ class ResearchTests(unittest.TestCase):
 
     def test_history_after_approval(self):
         self.save("import",batch=self.batch)
+        review_communication(self.save,self.batch,"alpha.example")
         self.save("review",domains=["alpha.example"],stage="shortlist")
         self.save("approve",domains=["alpha.example"])
         state=self.save("history",values=["OWNER@ALPHA.EXAMPLE"])
-        self.assertEqual(state["edits"]["alpha.example"],{"stage":"hold"})
+        self.assertEqual(state["edits"]["alpha.example"],
+                         {"stage":"hold","communication":"ready","draft":self.batch["items"][0]["draft"]})
         with self.assertRaises(HTTPException):
             self.save("review",domains=["alpha.example"],stage="shortlist")
 
@@ -111,6 +113,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_prompt_exclusions_fresh_history_and_ledger(self):
         self.save("import",batch=self.batch)
+        review_communication(self.save,self.batch,"alpha.example")
         self.save("review",domains=["alpha.example"],stage="shortlist")
         self.save("approve",domains=["alpha.example"])
         self.save("report",domains=["alpha.example"])

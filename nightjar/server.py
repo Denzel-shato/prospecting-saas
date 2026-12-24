@@ -175,6 +175,12 @@ def change(db, action, restoring=False):
                     require(False)
                 require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
                 db.execute("INSERT INTO outbox VALUES(?,?,?)",(domain,stamp,stamp))
+            if "communication" in edit:
+                require(edit["communication"] in ("awaiting","ready"))
+                require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
+                if not edit.get("reported"):
+                    # Snapshots carry no score, so unsent drafts need a fresh communication review.
+                    db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,NULL)",(domain,))
         if research.saved(db):
             research.add_history(db,research.saved(db))
         return "Imported standalone workspace · draft approvals reset"
