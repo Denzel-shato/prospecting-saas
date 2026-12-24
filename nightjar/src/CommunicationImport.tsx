@@ -79,8 +79,8 @@ export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Pro
   const rows = rowsOf(state);
   const checked = entries.map(entry => {
     const row = rows.find(r=>r.domain===entry.domain);
-    const reason = entry.status==="hold" ? "Held by reviewer" : row?.reported || row?.delivery ? "Delivery record locked" : row && !["review","shortlist"].includes(row.stage) ? "Prospect not eligible" : !row ? "New prospect · will be added" : "";
-    return {entry,reason};
+    const reason = entry.status==="hold" ? "Held by reviewer" : row?.reported || row?.delivery ? "Delivery record locked" : row && !["review","shortlist"].includes(row.stage) ? "Prospect not eligible" : "";
+    return {entry,reason,isNew:!row};
   });
   const ready = checked.filter(x=>!x.reason).map(x=>x.entry);
   return <section className="card ri riReview">
@@ -98,7 +98,7 @@ export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Pro
     }}/></label>
     {report && <details><summary>Review report (session preview)</summary><textarea readOnly rows={12} value={report}/></details>}
     {error && <p role="alert">{error}</p>}
-    {checked.map(({entry,reason})=><details className="riRow" key={entry.domain}><summary>{entry.domain} · {entry.score}/100 · {reason || "Ready to import"}</summary><p>{entry.email}</p><h4>{entry.draft.subject}</h4><div className="obbody">{entry.draft.body}</div></details>)}
+    {checked.map(({entry,reason,isNew})=><details className="riRow" key={entry.domain}><summary>{entry.domain} · {entry.score}/100 · {reason || (isNew ? "New prospect · will be added" : "Ready to import")}</summary><p>{entry.email}</p><h4>{entry.draft.subject}</h4><div className="obbody">{entry.draft.body}</div></details>)}
     {!report && entries.length > 0 && <p role="status">Upload the matching communication-review Markdown to enable import.</p>}
     <button className="primary" disabled={!connected || busy || !ready.length || !report.trim()} onClick={async()=>{
       const mismatch = reconcile(entries, report);
