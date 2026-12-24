@@ -225,6 +225,8 @@ def change(db, action, restoring=False):
             draft = entry.get("draft")
             require(isinstance(domain,str) and domain not in seen)
             require(isinstance(email,str) and isinstance(batch_id,str))
+            domain = research.normalize(domain)
+            email = research.normalize(email)
             require(isinstance(draft,dict) and isinstance(draft.get("subject"),str) and isinstance(draft.get("body"),str))
             seen.add(domain)
             require(entry.get("status") == "ready")
