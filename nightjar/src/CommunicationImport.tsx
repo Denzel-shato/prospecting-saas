@@ -27,10 +27,10 @@ function parseCsv(raw: string): string[][] {
 }
 type Entry = { batch_id: string; domain: string; email: string; draft: { subject: string; body: string }; score: number; status: string };
 function reconcile(entries: Entry[], report: string): string | null {
-  const match = report.match(/<!--\\s*PROSPECTR_MANIFEST\\s*\\r?\\n([\\s\\S]*?)\\r?\\n-->/i);
+  const match = report.match(/<!--\s*PROSPECTR_MANIFEST\s*\r?\n([\s\S]*?)\r?\n-->/i);
   if (!match) return "The review report is missing its reconciliation manifest. Regenerate it with the current Stage 3 prompt.";
   const fields: Record<string,string> = {};
-  for (const line of match[1].split(/\\r?\\n/)) {
+  for (const line of match[1].split(/\r?\n/)) {
     const split = line.indexOf("=");
     if (split > 0) fields[line.slice(0,split).trim()] = line.slice(split+1).trim();
   }
