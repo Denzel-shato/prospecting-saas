@@ -18,7 +18,7 @@ class Dispatch(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.q = d.Queue(d.GmailConfig("fake","fake","denzelshato.business@gmail.com",
-            "hello@denzelshato.com",database_path=str(root/"delivery.db")))
+            "hello@denzelshato.com",daily_limit=10,per_run_limit=5,database_path=str(root/"delivery.db")))
         self.q.suppression.path.touch()
         for name,value in (("DB",root/"workspace.db"),("QUEUE",self.q)):
             self.enterContext(patch.object(server,name,value))
@@ -228,8 +228,8 @@ class ConfigTests(unittest.TestCase):
                 d.configure()
             with patch("builtins.input",return_value="NEW"):
                 queue=d.configure(setup=True)
-            self.assertEqual(queue.config.daily_limit,10)
-            self.assertEqual(queue.config.per_run_limit,5)
+            self.assertGreater(queue.config.daily_limit, 1_000_000)
+            self.assertGreater(queue.config.per_run_limit, 1_000_000)
             self.assertEqual(queue.ledger.path,d.configure().ledger.path)
             queue.suppression.path.unlink()
             with self.assertRaises(d.GmailDeliveryError):
@@ -247,9 +247,10 @@ class OwnerTest(unittest.TestCase):
         self.send = self.enterContext(patch("vm1.gmail_delivery._send_one",return_value="test-id"))
 
     def test_fixed_recipient_replay_and_limit(self):
+        before = d.info(self.q)["remaining"]
         d.owner_check(self.q,self.confirmation)
         self.assertEqual(self.send.call_args.args[2]["recipient"], d.OWNER)
-        self.assertEqual(d.info(self.q)["remaining"],9)
+        self.assertEqual(d.info(self.q)["remaining"], before - 1)
         self.assertEqual(d.test_status(self.q),"sent")
         with self.assertRaises(HTTPException):
             d.owner_check(self.q,self.confirmation)
@@ -275,6 +276,7 @@ class OwnerTest(unittest.TestCase):
         self.send.assert_called_once()
 
     def test_legacy_unknown_requires_separate_confirmation(self):
+        before = d.info(self.q)["remaining"]
         self.q.ledger.claim(d.SELF_TEST,d.SELF_TEST,d.OWNER,d.now())
         self.q.ledger.finish(d.SELF_TEST,"outcome_unknown",now=d.now())
         self.assertTrue(d.info(self.q)["retryTest"])
@@ -285,7 +287,7 @@ class OwnerTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             d.owner_check(self.q,recovery)
         self.send.assert_called_once()
-        self.assertEqual(d.info(self.q)["remaining"],8)
+        self.assertEqual(d.info(self.q)["remaining"], before - 2)
         self.assertEqual(d.info(self.q)["ownerTest"],"sent")
         self.assertFalse(d.info(self.q)["retryTest"])
 

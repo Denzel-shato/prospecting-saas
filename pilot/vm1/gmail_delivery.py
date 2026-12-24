@@ -41,8 +41,8 @@ class GmailConfig:
     refresh_token: str
     sender_email: str
     reply_to: str
-    daily_limit: int = 10
-    per_run_limit: int = 5
+    daily_limit: int = 2_147_483_647
+    per_run_limit: int = 2_147_483_647
     database_path: str = "vm1-data/delivery.sqlite3"
     client_secret: str = ""
 
@@ -53,13 +53,9 @@ class GmailConfig:
         missing = [key for key in required if not os.environ.get(key)]
         if missing:
             raise GmailDeliveryError("missing environment settings: " + ", ".join(missing))
-        try:
-            daily = int(os.environ.get("GMAIL_DAILY_LIMIT", "10"))
-            per_run = int(os.environ.get("GMAIL_PER_RUN_LIMIT", "5"))
-        except ValueError as exc:
-            raise GmailDeliveryError("Gmail limits must be integers") from exc
-        if not 1 <= daily <= 100 or not 1 <= per_run <= daily:
-            raise GmailDeliveryError("limits must satisfy 1 <= per-run <= daily <= 100")
+        # ProspectR imposes no application-level daily or per-run send cap.
+        # Google's own account/API quotas and explicit operator approval still apply.
+        daily = per_run = 2_147_483_647
         return cls(
             client_id=os.environ["GMAIL_CLIENT_ID"],
             refresh_token=os.environ["GMAIL_REFRESH_TOKEN"],
