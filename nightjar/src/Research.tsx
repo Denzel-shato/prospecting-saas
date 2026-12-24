@@ -92,7 +92,7 @@ export function Research({
         input = await input.text();
       }
       if (typeof input === "string") {
-        const firstLine = input.replace(/^\\uFEFF/, "").split(/\\r?\\n/, 1)[0];
+        const firstLine = input.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0];
         if (firstLine === "batch_id,domain,contact.email,draft.subject,draft.body,quality_score,status") {
           setOutreachCsv(input);
           return;
