@@ -82,16 +82,10 @@ export function ResearchPrompt({ state }: { state: State }) {
     "[EXCLUSIONS]",
     () => JSON.stringify(
       mode === "communication"
-        ? {
-            history_coverage: "partial — separately verify earlier outreach",
-            delivery_ledger_included: current.ledger,
-            warning: current.warning || undefined,
-            previously_contacted_domains: current.communication_history?.domains || [],
-            previously_contacted_emails: current.communication_history?.emails || [],
-            opted_out_emails: current.communication_history?.opted_out_emails || [],
-            instruction: "These are contact-history exclusions only. Workspace membership is not contact history. Selected workspace records appended to this prompt are the communication task scope and must not be excluded merely because they appear in the workspace.",
-          }
-        : {
+          ? {
+              instruction: "Phase 3 input is ONLY the attached verified Phase 2 CSV and its supporting discovery/verification reports. Do not include, enumerate or infer prospects from the ProspectR workspace. ProspectR enforces contact-history, suppression and delivery restrictions deterministically during import and sending; do not embed workspace history lists here.",
+            }
+          : {
             history_coverage: "partial — separately verify earlier outreach",
             delivery_ledger_included: current.ledger,
             warning: current.warning || undefined,
@@ -118,8 +112,6 @@ export function ResearchPrompt({ state }: { state: State }) {
               const response = await fetch("/api/research/exclusions", { cache: "no-store" });
               if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
               current = await response.json() as History;
-              if (mode === "communication" && !current.communication_history)
-                throw Error("The ProspectR backend has not yet been updated to separate workspace records from actual contact history. No communication prompt was copied; update the backend first.");
               setHistory(current);
               if (current.warning) throw Error(current.warning);
             }
@@ -166,8 +158,8 @@ export function ResearchPrompt({ state }: { state: State }) {
           <input type="range" min={1} max={50} step={1} aria-label="Target per batch" value={size} disabled={copying}
             onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount.v3", String(count)); note(""); }} />
         </label>}
-        <small>{history.domains.length} excluded domains · {history.sent} recorded sends · {history.emails.length} known addresses</small>
-        <small>{history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable.")} Earlier manual outreach must be imported under Research inbox → Contact history.</small>
+        <small>{mode === "communication" ? "Contact-history and sending safeguards are enforced by ProspectR at import/send time." : `${history.domains.length} excluded domains · ${history.sent} recorded sends · ${history.emails.length} known addresses`}</small>
+        <small>{mode !== "communication" && (history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable."))} {mode !== "communication" && "Earlier manual outreach must be imported under Research inbox → Contact history."}</small>
         <small>{mode === "communication" ? "Attach the discovery report, verification report and verified CSV in a new AI conversation. Import the verified prospects first, then upload outreach CSV and review report in Research." : mode === "verify" ? "Open a separate AI conversation and attach the discovery report. Only approved prospects belong in the CSV." : "Copy the complete prompt, including the exclusion ledger."}</small>
       </div>
       <textarea ref={preview} aria-label={mode === "communication" ? "Communication prompt" : mode === "research" ? "Research prompt" : "Verification prompt"} readOnly value={prompt} spellCheck={false} wrap="soft" />
