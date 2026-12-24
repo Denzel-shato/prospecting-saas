@@ -29,7 +29,7 @@ def review_communication(write, batch, *domains):
     """Import scored communication results for the batch's own drafts, via the production action."""
     write("communication_import", items=[
         dict(batch_id=batch["batch_id"], domain=p["domain"], email=p["contact"]["email"],
-             score=95, draft=p["draft"])
+             score=95, draft=p["draft"], status="ready")
         for p in batch["items"] if not domains or p["domain"] in domains])
 
 
