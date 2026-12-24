@@ -3,7 +3,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 import { readFileSync } from "node:fs";
 
 export default defineConfig(({ command }) => {
-  const cloud = process.env.PROSPECTR_CLOUD === "1" || process.env.VERCEL === "1";
+  const cloud = process.env.PROSPECTR_CLOUD === "1" || process.env.VERCEL === "1" || process.env.CF_PAGES === "1";
   if (cloud && process.env.NIGHTJAR_PRIVATE_BATCH) {
     throw new Error("Private prospect batches must never be embedded in cloud builds.");
   }
