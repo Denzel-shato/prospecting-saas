@@ -163,6 +163,18 @@ class CommunicationWorkflows(unittest.TestCase):
             batch_id=self.batch["batch_id"], domain="one.example", email="owner@one.example",
             score=95, draft=self.batch["items"][0]["draft"], status="ready")])
 
+    def test_one_opt_out_does_not_block_other_communication_imports(self):
+        self.q.suppression.add("owner@one.example", reason="opt_out", source="test", recorded_at="today")
+        entries = [
+            dict(batch_id=self.batch["batch_id"], domain=p["domain"], email=p["contact"]["email"],
+                 score=95, draft=dict(subject="Workflow question", body="Reviewed message"), status="ready")
+            for p in self.batch["items"]
+        ]
+        state = self.action("communication_import", items=entries)
+        self.assertEqual(state["edits"]["one.example"]["communication"], "awaiting")
+        self.assertEqual(state["edits"]["two.example"]["communication"], "ready")
+        self.assertIn("skipped 1 blocked prospect", state["activity"][0]["label"])
+
     def test_follow_up_draft_leaves_the_review_intact(self):
         review_communication(self.action, self.batch)
         self.action("approve", domains=["one.example"])
