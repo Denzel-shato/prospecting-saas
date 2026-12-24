@@ -49,6 +49,14 @@ class Communication(unittest.TestCase):
                 self.action("communication_import",items=[bad])
             self.assertEqual(server.read(),before)
 
+    def test_only_explicit_ready_rows_can_be_imported(self):
+        before = server.read()
+        for bad in (dict(self.entry, status="hold"), dict(self.entry, status="awaiting"),
+                    {k:v for k,v in self.entry.items() if k != "status"}):
+            with self.assertRaises(HTTPException):
+                self.action("communication_import", items=[bad])
+            self.assertEqual(server.read(), before)
+
     def test_sent_locked(self):
         self.action("communication_import",items=[self.entry])
         self.action("approve",domains=[self.domain])
