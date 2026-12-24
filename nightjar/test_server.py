@@ -148,6 +148,35 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
 
+    def test_phase3_import_is_standalone_and_domain_matched(self):
+        new_entry = dict(batch_id="phase3-batch", domain="fresh.example",
+                         email="team@fresh.example", score=96,
+                         draft=dict(subject="Fresh subject", body="Fresh body"),
+                         status="ready")
+        changed_existing = dict(batch_id="different-phase2-batch", domain="demo.example",
+                                email="contact@demo.example", score=95,
+                                draft=dict(subject="Updated subject", body="Updated body"),
+                                status="ready")
+        self.action("communication_import", items=[new_entry, changed_existing])
+        state = server.read()
+        rows = {item["domain"]: item for batch in state["batches"] for item in batch["items"]}
+        self.assertIn("fresh.example", rows)
+        self.assertEqual(rows["fresh.example"]["draft"]["subject"], "Fresh subject")
+        self.assertEqual(rows["demo.example"]["contact"]["email"], "contact@demo.example")
+        self.assertEqual(state["edits"]["demo.example"]["draft"]["body"], "Updated body")
+        self.assertTrue(any(batch["batch_id"] == "COMM-phase3-batch" for batch in state["batches"]))
+
+    def test_phase3_import_still_blocks_contact_history(self):
+        self.action("history", values=["blocked.example"])
+        entry = dict(batch_id="phase3-batch", domain="blocked.example",
+                     email="owner@blocked.example", score=95,
+                     draft=dict(subject="Subject", body="Body"), status="ready")
+        with self.assertRaises(HTTPException):
+            self.action("communication_import", items=[entry])
+        state = server.read()
+        self.assertFalse(any(item["domain"] == "blocked.example"
+                             for batch in state["batches"] for item in batch["items"]))
+
     def test_historical_exclusions_and_import(self):
         self.action("history", values=["old.example", "prior@gmail.com"])
         with server.closing(server.connect()) as db:
