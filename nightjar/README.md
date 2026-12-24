@@ -1,6 +1,6 @@
 # ProspectR
 
-Single-owner prospect review for the Phase 1 JSON format. The optional local Gmail worker dispatches confirmed jobs using the pilot's delivery and suppression ledgers. The app does not verify inboxes or use AI APIs. It is intended for use on your own computer only.
+Single-owner ProspectR workspace for research intake, prospect review, Stage 3 communication-draft import and explicitly confirmed outreach. Research and communication analysis run in the operator's chosen external AI conversation using Prompt Studio; the app itself does not call an AI API for those stages. The optional Gmail worker dispatches only explicitly confirmed jobs using the delivery and suppression ledgers.
 
 ## Local SQLite edition
 
@@ -13,7 +13,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Start with `.venv/bin/python server.py` and open http://127.0.0.1:8765 in a browser. Use Ctrl+C to stop. The server binds only to loopback and has no login. Never expose it publicly. This default command leaves the worker paused.
+Start with `.venv/bin/python server.py` and open http://127.0.0.1:8765 in a browser. Use Ctrl+C to stop. The local server binds only to loopback; API actions require an owner session. Never expose the local edition publicly. This default command leaves the worker paused.
 
 Use Import prospects to open a local Phase 1 JSON file, preview it, then confirm. No sample contacts are bundled in the repository. The original batch, current drafts, review decisions and activity are stored in ~/.nightjar/workspace.sqlite3. Stop the server before copying the database for backup. The SQLite snapshot is for export only. Keep both private. To choose a different database, set NIGHTJAR_DB to its absolute path.
 
@@ -29,9 +29,11 @@ Click any prospect to see the evidence and original source links. A, H and R sho
 
 1. Restore a previous standalone snapshot in Preferences before importing new batches if you have existing review edits. Otherwise start with the original research JSON.
 2. Add prior contacts from text or simple CSV containing only email and domain columns. Email entries match exactly ignoring case. Domain entries match the business domain and parent or child domains. Supply both to cover contact changes. Entries are append-only. Matching unsent prospects go on hold and lose approvals. Cancel matching pending jobs first. Use Outbox for opt-outs.
-3. Open Research prompt and select 10 or 20 prospects (default 20). The prompt refreshes known exclusions from local records and optionally includes exact email addresses. Copy it to your research provider. Download the resulting prospects-*.json. Import accepts up to 20 companies per file, and fewer when evidence is insufficient. The researcher may name one direct-contact top pick with a reason. This is a recommendation and requires human review.
+3. Open Prompt Studio → Discovery and select 1–50 prospects (default 50). The prompt refreshes known exclusions from local records and optionally includes exact email addresses. Copy it to your research provider. Download the resulting prospects-*.json. Import accepts up to 50 companies per file, and fewer when evidence is insufficient. The researcher may name one direct-contact top pick with a reason. This is a recommendation and requires human review.
 4. Choose Find in Downloads or enable filename detection while the page is visible. Only the latest 30 matching names appear. File contents are read on selection. Drag and drop, file selection and pasted JSON work too. No cloud account, inbox access or background research calls are required by ProspectR.
 5. Inspect the selection before importing. The server rechecks workspace domains, addresses and prior entries. With delivery enabled it checks attempted and queued pilot addresses and recorded opt-outs. These checks cannot identify unrelated aliases, missing historical records or unreported replies. Reused batch IDs are blocked. Use a fresh ID for remaining rows from a partial import. Imported rows start in review or hold.
+
+6. **Stage 3 · Communication:** In Prompt Studio choose Communication and select existing eligible workspace prospects. Copy the complete prompt into a separate AI conversation with the discovery report, verification report and verified CSV when available. The AI must return one CSV row per selected prospect plus the review Markdown. The Markdown ends with a machine-readable manifest; upload both files in Research. ProspectR checks that the report's batch IDs, domains and row counts match the CSV before enabling import. Header-only CSVs are rejected. Held rows remain in the workspace; only ready drafts scoring 90+ are imported. A known contact/opt-out conflict skips only that prospect and is recorded in Activity; an unreadable delivery ledger fails closed. Stage 3 never sends. Editing an imported draft resets its communication review, so review it again before approval. Partial historical coverage must be disclosed and manually completed; it is not proof that an address is clear to contact.
 
 Run the offline suite with .venv/bin/python -m unittest test_research test_delivery test_server from nightjar.
 
