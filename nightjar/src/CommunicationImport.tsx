@@ -26,34 +26,6 @@ function parseCsv(raw: string): string[][] {
   return rows;
 }
 type Entry = { batch_id: string; domain: string; email: string; draft: { subject: string; body: string }; score: number; status: string };
-function reconcile(entries: Entry[], report: string): string | null {
-  const match = report.match(/<!--\s*PROSPECTR_MANIFEST\s*\r?\n([\s\S]*?)\r?\n-->/i);
-  if (!match) return "The review report is missing its reconciliation manifest. Regenerate it with the current Stage 3 prompt.";
-  const fields: Record<string,string> = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const split = line.indexOf("=");
-    if (split > 0) fields[line.slice(0,split).trim()] = line.slice(split+1).trim();
-  }
-  const declaredBatchIds = (fields.batch_ids || "").split(",").filter(Boolean).sort();
-  if (!declaredBatchIds.length) return "The review report manifest has no batch IDs.";
-  const entryBatchIds = [...new Set(entries.map(e=>e.batch_id))].sort();
-  if (JSON.stringify(declaredBatchIds) !== JSON.stringify(entryBatchIds)) {
-    return "The review report batch IDs do not match this CSV.";
-  }
-  const batchIds = [...new Set(entries.map(e => e.batch_id))].sort().join(",");
-  const domains = entries.map(e => e.domain).sort().join(";");
-  const ready = entries.filter(e => e.status === "ready").length;
-  const held = entries.length - ready;
-  if (fields.batch_ids !== batchIds ||
-      fields.csv_rows !== String(entries.length) ||
-      fields.ready_rows !== String(ready) ||
-      fields.hold_rows !== String(held) ||
-      fields.domains !== domains) {
-    return "The communication report does not match this CSV (batch IDs, prospect domains or row counts differ). No drafts were imported.";
-  }
-  return null;
-}
-
 function inspect(raw: string): Entry[] {
   const [columns,...rows] = parseCsv(raw);
   if (JSON.stringify(columns) !== JSON.stringify(header)) throw Error("Unexpected outreach CSV header.");
@@ -73,7 +45,6 @@ function inspect(raw: string): Entry[] {
 }
 export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Promise<void>}) {
   const [entries,setEntries] = useState<Entry[]>([]);
-  const [report,setReport] = useState("");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const rows = rowsOf(state);
@@ -85,24 +56,16 @@ export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Pro
   const ready = checked.filter(x=>!x.reason).map(x=>x.entry);
   return <section className="card ri riReview">
     <h3>03 · Import communication results</h3>
-    <p>Import the final reviewed outreach CSV directly. Prospects not already in this workspace are added from the communication file; existing prospects are matched by domain. Batch IDs and email addresses do not need to match an earlier import. Contact-history, opt-out and delivery protections still apply. Nothing is sent automatically.</p>
+    <p>Import the final reviewed outreach CSV directly. No Phase 2 file or separate review report is required. New prospects are added; existing prospects are matched by domain. Contact-history, opt-out and delivery protections still apply. Nothing is sent automatically.</p>
     <label>Outreach CSV <input type="file" accept=".csv" disabled={busy} onChange={async e=>{
-      const f=e.target.files?.[0]; e.target.value=""; setEntries([]); setReport(""); setError("");
+      const f=e.target.files?.[0]; e.target.value=""; setEntries([]); setError("");
       if(!f)return;
       try { if(f.size>2000000)throw Error("Maximum file size is 2 MB."); setEntries(inspect(await f.text())); }
       catch(err){setError((err as Error).message);}
     }}/></label>
-    <label>Communication review Markdown <input type="file" accept=".md,.txt" disabled={busy} onChange={async e=>{
-      const f=e.target.files?.[0]; e.target.value=""; setReport(""); setError("");
-      if(f && f.size<=2000000)setReport(await f.text()); else if(f)setError("Review report exceeds 2 MB.");
-    }}/></label>
-    {report && <details><summary>Review report (session preview)</summary><textarea readOnly rows={12} value={report}/></details>}
     {error && <p role="alert">{error}</p>}
     {checked.map(({entry,reason,isNew})=><details className="riRow" key={entry.domain}><summary>{entry.domain} · {entry.score}/100 · {reason || (isNew ? "New prospect · will be added" : "Ready to import")}</summary><p>{entry.email}</p><h4>{entry.draft.subject}</h4><div className="obbody">{entry.draft.body}</div></details>)}
-    {!report && entries.length > 0 && <p role="status">Upload the matching communication-review Markdown to enable import.</p>}
-    <button className="primary" disabled={!connected || busy || !ready.length || !report.trim()} onClick={async()=>{
-      const mismatch = reconcile(entries, report);
-      if (mismatch) { setError(mismatch); return; }
+    <button className="primary" disabled={!connected || busy || !ready.length} onClick={async()=>{
       if(!confirm("Replace "+ready.length+" unsent drafts and reset their approvals?"))return;
       setBusy(true);setError("");
       try {
