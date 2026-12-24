@@ -171,6 +171,8 @@ def preview(db,queue,batch,validator):
     for p in batch["items"]:
         domain,email=p["domain"],p["contact"]["email"].lower()
         reason=conflict(domain,email,index)
+        if not reason and p["stage"]=="review" and p["contact"]["route"]!="direct":
+            reason="Approved prospects require a published direct contact"
         if not reason:
             if existing:
                 reason="Batch ID already used"
