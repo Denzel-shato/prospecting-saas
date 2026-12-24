@@ -121,6 +121,8 @@ export function ResearchPrompt({ state }: { state: State }) {
               const response = await fetch("/api/research/exclusions", { cache: "no-store" });
               if (!response.ok) throw Error("Could not refresh history. Retry before copying.");
               current = await response.json() as History;
+              if (mode === "communication" && !current.communication_history)
+                throw Error("The ProspectR backend has not yet been updated to separate workspace records from actual contact history. No communication prompt was copied; update the backend first.");
               setHistory(current);
               if (current.warning) throw Error(current.warning);
             }
