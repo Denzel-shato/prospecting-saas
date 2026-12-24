@@ -29,6 +29,7 @@ type Entry = { batch_id: string; domain: string; email: string; draft: { subject
 function inspect(raw: string): Entry[] {
   const [columns,...rows] = parseCsv(raw);
   if (JSON.stringify(columns) !== JSON.stringify(header)) throw Error("Unexpected outreach CSV header.");
+  if (!rows.length) throw Error("The outreach CSV contains a header but no prospect rows. No workspace records were changed.");
   if (rows.length > 500) throw Error("Maximum 500 rows.");
   const seen = new Set<string>();
   return rows.map(r => {
