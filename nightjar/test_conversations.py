@@ -10,7 +10,7 @@ from fastapi import HTTPException
 import server
 import conversations as m
 import delivery as d
-from test_server import example
+from test_server import example, review_communication
 
 
 def message(sender="owner@demo.example",subject="Re: Example",body="Yes, Tuesday?",extra=""):
@@ -26,7 +26,9 @@ class Inbox(unittest.TestCase):
         queue.suppression.path.touch()
         self.q=self.enterContext(patch.object(server,"QUEUE",queue))
         self.path=m.token_path(server.DB)
-        self.action("import",batch=example())
+        batch=example()
+        self.action("import",batch=batch)
+        review_communication(self.action,batch)
         self.action("review",domains=["demo.example"],stage="shortlist")
         self.action("approve",domains=["demo.example"])
         self.action("report",domains=["demo.example"])

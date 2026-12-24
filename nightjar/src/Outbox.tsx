@@ -54,7 +54,8 @@ export function Outbox({
   const [picked, pick] = useState<string[]>([]);
   const list = all.filter((r) => bucket(r) === tab);
   const current = list.find((r) => r.domain === focus) || list[0];
-  const selected = list.filter((r) => picked.includes(r.domain));
+  const eligible = list.filter(r => r.communication !== "awaiting");
+  const selected = eligible.filter((r) => picked.includes(r.domain));
   function navigate(i: number) {
     change(i);
     select("");
@@ -162,16 +163,16 @@ export function Outbox({
                   <input
                     type="checkbox"
                     aria-label="Select all drafts"
-                    checked={selected.length === list.length}
+                    checked={eligible.length > 0 && selected.length === eligible.length}
                     onChange={(e) =>
-                      pick(e.target.checked ? list.map((r) => r.domain) : [])
+                      pick(e.target.checked ? eligible.map((r) => r.domain) : [])
                     }
                   />{" "}
                   All
                 </label>
                 {gmail ? (
                   <SendGroup
-                    rows={list}
+                    rows={eligible}
                     selected={selected}
                     gmail={gmail}
                     act={act}
@@ -202,7 +203,8 @@ export function Outbox({
                     <input
                       type="checkbox"
                       aria-label={"Select " + r.company}
-                      checked={picked.includes(r.domain)}
+                      disabled={r.communication === "awaiting"}
+                      checked={r.communication !== "awaiting" && picked.includes(r.domain)}
                       onChange={(e) =>
                         pick(
                           e.target.checked
@@ -217,7 +219,7 @@ export function Outbox({
                     <small>
                       {r.contact.name} · {r.contact.route}
                     </small>
-                    <span>{r.draft.subject}</span>
+                    <span>{r.communication === "awaiting" ? "Awaiting communication review" : r.draft.subject}</span>
                   </button>
                 </div>
               ))}
@@ -270,7 +272,7 @@ export function Outbox({
                             : " · Check the sender and message in Gmail before sending. Opening Gmail puts the address and draft in the URL.")
                         : "Approval saves this draft locally. Check prior outreach and opt-outs before sending."}
               </small>
-              {!tab && gmail ? (
+              {current.communication === "awaiting" && !current.reported ? <small>Generate and import a reviewed draft using Prompt 03 in Research.</small> : !tab && gmail ? (
                 <QuickSend
                   rows={[current]}
                   gmail={gmail}

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 import server
 import delivery
 import research
-from test_server import example
+from test_server import example, review_communication
 
 
 class ResearchTests(unittest.TestCase):
@@ -67,10 +67,12 @@ class ResearchTests(unittest.TestCase):
 
     def test_history_after_approval(self):
         self.save("import",batch=self.batch)
+        review_communication(self.save,self.batch,"alpha.example")
         self.save("review",domains=["alpha.example"],stage="shortlist")
         self.save("approve",domains=["alpha.example"])
         state=self.save("history",values=["OWNER@ALPHA.EXAMPLE"])
-        self.assertEqual(state["edits"]["alpha.example"],{"stage":"hold"})
+        self.assertEqual(state["edits"]["alpha.example"],
+                         {"stage":"hold","communication":"ready","draft":self.batch["items"][0]["draft"]})
         with self.assertRaises(HTTPException):
             self.save("review",domains=["alpha.example"],stage="shortlist")
 
@@ -111,6 +113,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_prompt_exclusions_fresh_history_and_ledger(self):
         self.save("import",batch=self.batch)
+        review_communication(self.save,self.batch,"alpha.example")
         self.save("review",domains=["alpha.example"],stage="shortlist")
         self.save("approve",domains=["alpha.example"])
         self.save("report",domains=["alpha.example"])
@@ -131,14 +134,14 @@ class ResearchTests(unittest.TestCase):
             self.assertIn("alpha.example",result["domains"])
 
     def test_research_twenty_batch_capacity(self):
-        self.batch["items"]=[example(f"team-{i}.example")["items"][0] for i in range(50)]
-        self.assertEqual(len(self.preview()),50)
+        self.batch["items"]=[example(f"team-{i}.example")["items"][0] for i in range(20)]
+        self.assertEqual(len(self.preview()),20)
         self.batch["items"].append(example("extra.example")["items"][0])
         with self.assertRaises(HTTPException):
             self.preview()
         self.batch["items"].pop()
         result=self.save("import",batch=self.batch)
-        self.assertEqual(len(result["batches"][0]["items"]),50)
+        self.assertEqual(len(result["batches"][0]["items"]),20)
 
     def csv_text(self, batch=None):
         batch = self.batch if batch is None else batch
@@ -180,12 +183,10 @@ class ResearchTests(unittest.TestCase):
 
     def test_csv_shared_route_and_capacity(self):
         self.batch["items"][0]["contact"]["route"] = "shared"
-        self.batch["items"][0]["stage"] = "hold"
-        result = server.preview_intake({"csv": self.csv_text()})
-        self.assertEqual(result["batch"]["items"][0]["stage"], "review")
-        self.assertEqual(result["batch"]["items"][0]["contact"]["route"], "shared")
-        self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(50)]
-        self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 50)
+        with self.assertRaises(HTTPException):
+            server.preview_intake({"csv": self.csv_text()})
+        self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(20)]
+        self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 20)
         self.batch["items"].append(example("extra.example")["items"][0])
         with self.assertRaises(HTTPException):
             server.preview_intake({"csv": self.csv_text()})

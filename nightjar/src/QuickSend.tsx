@@ -3,7 +3,7 @@ import { Send } from "lucide-react";
 import { type Row, type State, type Action } from "./store";
 
 export const sendable = (r: Row) =>
-  r.stage === "shortlist" && !r.reported && !r.delivery;
+  r.stage === "shortlist" && !r.reported && !r.delivery && r.communication !== "awaiting";
 
 export function finalBody(r: Row, footer: string) {
   const body = r.draft.body.replace(/^[ \t]*If you[’\']d prefer no further emails from me, just let me know\.[ \t]*(?:\r?\n|$)/gim, "").trimEnd();
@@ -105,7 +105,7 @@ export function SendGroup({
 }) {
   if (!gmail || !rows.length) return null;
   const remaining = gmail.readyRemaining;
-  const chosen = selected.length ? selected : rows;
+  const chosen = (selected.length ? selected : rows).filter(sendable);
   const limited = !selected.length && chosen.length > remaining;
   const batch = limited ? chosen.slice(0, remaining) : chosen;
   return (
@@ -117,10 +117,10 @@ export function SendGroup({
         done={done}
         label={
           selected.length
-            ? "Send selected (" + selected.length + ")"
+            ? "Send selected (" + batch.length + ")"
             : limited && remaining > 0
               ? "Send next " + remaining
-              : "Send all (" + rows.length + ")"
+              : "Send all (" + batch.length + ")"
         }
       />
       {chosen.length > remaining && (
