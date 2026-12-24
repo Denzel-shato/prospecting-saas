@@ -18,7 +18,7 @@ class Dispatch(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.q = d.Queue(d.GmailConfig("fake","fake","denzelshato.business@gmail.com",
-            "hello@denzelshato.com",database_path=str(root/"delivery.db")))
+            "hello@denzelshato.com",daily_limit=10,per_run_limit=5,database_path=str(root/"delivery.db")))
         self.q.suppression.path.touch()
         for name,value in (("DB",root/"workspace.db"),("QUEUE",self.q)):
             self.enterContext(patch.object(server,name,value))
