@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { connected, rowsOf, type State, type Action } from "./store";
 
 const header = ["batch_id","domain","contact.email","draft.subject","draft.body","quality_score","status"];
@@ -43,10 +43,17 @@ function inspect(raw: string): Entry[] {
     return {batch_id,domain,email,draft:{subject,body},score:Number(score),status};
   });
 }
-export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Promise<void>}) {
+export function CommunicationImport({state,act,rawCsv}:{state:State;act:(a:Action)=>Promise<void>;rawCsv?:string}) {
   const [entries,setEntries] = useState<Entry[]>([]);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
+  useEffect(() => {
+    if (rawCsv === undefined) return;
+    setEntries([]);
+    setError("");
+    try { setEntries(inspect(rawCsv)); }
+    catch (err) { setError((err as Error).message); }
+  }, [rawCsv]);
   const rows = rowsOf(state);
   const checked = entries.map(entry => {
     const row = rows.find(r=>r.domain===entry.domain);

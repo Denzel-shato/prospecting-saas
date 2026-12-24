@@ -44,6 +44,7 @@ export function Research({
   const [preview, show] = useState<Preview>();
   const [ignore, skip] = useState<number[]>([]);
   const [raw, paste] = useState("");
+  const [outreachCsv, setOutreachCsv] = useState("");
   const [error, fail] = useState("");
   const [files, list] = useState<string[]>([]);
   const [watch, enable] = useState(
@@ -90,6 +91,14 @@ export function Research({
         if (input.size > 2000000) throw Error("Maximum file size is 2 MB.");
         input = await input.text();
       }
+      if (typeof input === "string") {
+        const firstLine = input.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0];
+        if (firstLine === "batch_id,domain,contact.email,draft.subject,draft.body,quality_score,status") {
+          setOutreachCsv(input);
+          return;
+        }
+      }
+      setOutreachCsv("");
       const payload =
         typeof input === "string"
           ? (input.trimStart().startsWith("{") ? { batch: JSON.parse(input) } : { csv: input })
@@ -137,7 +146,7 @@ export function Research({
           </button>
         </div>
         <p>
-          Upload the verified CSV from your second AI conversation. Existing JSON batches are also supported. Every prospect is checked before import.
+          Upload a Phase 2 verified-prospects CSV or JSON batch here. You can also drop your final Phase 3 outreach CSV here; ProspectR will route it to communication drafts below.
         </p>
         <label
           className="drop"
@@ -148,7 +157,7 @@ export function Research({
           }}
         >
           <FileJson />
-          Choose or drop a CSV or JSON batch
+          Choose or drop a verified CSV, final outreach CSV or JSON batch
           <input
             type="file"
             accept=".csv,.json"
@@ -284,7 +293,7 @@ export function Research({
           </details>
         )}
       </section>
-      <CommunicationImport state={state} act={act} />
+      <CommunicationImport state={state} act={act} rawCsv={outreachCsv} />
       {preview && (
         <section className="card ri riReview">
           <div className="obline">
