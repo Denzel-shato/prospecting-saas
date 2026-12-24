@@ -233,7 +233,7 @@ def change(db, action, restoring=False):
             require(entry.get("status") == "ready")
             require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
             require(draft["subject"].strip() and len(draft["subject"]) <= 100
-                    and not set("\\r\\n").intersection(draft["subject"])
+                    and not set("\r\n").intersection(draft["subject"])
                     and draft["body"].strip() and len(draft["body"]) <= 1500)
             if db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone():
                 blocked.append(f"{domain}: delivery already queued or in progress")
