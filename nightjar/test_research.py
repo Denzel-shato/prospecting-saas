@@ -190,8 +190,9 @@ class ResearchTests(unittest.TestCase):
 
     def test_csv_shared_route_and_capacity(self):
         self.batch["items"][0]["contact"]["route"] = "shared"
-        with self.assertRaises(HTTPException):
-            server.preview_intake({"csv": self.csv_text()})
+        shared = server.preview_intake({"csv": self.csv_text()})
+        self.assertEqual(shared["rows"][0]["reason"],
+                         "Approved prospects require a published direct contact")
         self.batch["items"] = [example(f"csv-{i}.example")["items"][0] for i in range(50)]
         self.assertEqual(len(server.preview_intake({"csv": self.csv_text()})["rows"]), 50)
         self.batch["items"].append(example("extra.example")["items"][0])
