@@ -9,7 +9,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 import server
 import delivery as d
-from test_server import example
+from test_server import example, review_communication
 
 
 class Dispatch(unittest.TestCase):
@@ -27,6 +27,7 @@ class Dispatch(unittest.TestCase):
         batch = example(self.domains[0])
         batch["items"].extend(example(self.domains[1])["items"])
         self.write("import",batch=batch)
+        review_communication(self.write,batch)
         self.write("review",stage="shortlist",domains=self.domains)
         self.write("approve",domains=self.domains)
         self.items = []
@@ -227,8 +228,8 @@ class ConfigTests(unittest.TestCase):
                 d.configure()
             with patch("builtins.input",return_value="NEW"):
                 queue=d.configure(setup=True)
-            self.assertEqual(queue.config.daily_limit,50)
-            self.assertEqual(queue.config.per_run_limit,20)
+            self.assertEqual(queue.config.daily_limit,10)
+            self.assertEqual(queue.config.per_run_limit,5)
             self.assertEqual(queue.ledger.path,d.configure().ledger.path)
             queue.suppression.path.unlink()
             with self.assertRaises(d.GmailDeliveryError):

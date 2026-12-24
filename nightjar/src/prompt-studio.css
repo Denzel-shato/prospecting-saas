@@ -1,0 +1,17 @@
+dialog[aria-label="Research prompt"] { width: min(94vw, 1600px); max-width: 94vw; height: 90dvh; max-height: 90dvh; overflow: hidden; }
+dialog[aria-label="Research prompt"]:has(.promptStudio.expanded) { width: 98vw; max-width: 98vw; height: 96dvh; max-height: 96dvh; }
+dialog[aria-label="Research prompt"] > .inside { height: 100%; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; }
+.promptStudio { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; }
+.psHeader { display: flex; align-items: center; justify-content: space-between; padding-right: 40px; }
+.psHeader h2 { margin: 4px 0; }
+.psHeader small, .psMeta small, .psFooter small { color: var(--sub); }
+.psTabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); }
+.psTabs button { padding: 12px 18px; }
+.psTabs button[aria-pressed="true"] { color: var(--gold); border-bottom: 2px solid var(--gold); }
+.psMeta { display: flex; flex-direction: column; gap: 7px; overflow: auto; max-height: 28dvh; flex-shrink: 0; }
+.psMeta label { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.promptStudio textarea { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; resize: none; padding: 18px; line-height: 1.65; font-size: 14px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; }
+.psFooter, .psActions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.psFooter { justify-content: space-between; border-top: 1px solid var(--border); padding-top: 12px; }
+.psActions button { display: inline-flex; align-items: center; gap: 7px; }
+@media (max-width: 650px) { dialog[aria-label="Research prompt"] > .inside { padding: 14px; } .promptStudio { gap: 8px; } .psTabs button { padding: 8px; } .psActions { width: 100%; } .psActions .primary { flex: 1; } .psMeta { max-height: 24dvh; } }

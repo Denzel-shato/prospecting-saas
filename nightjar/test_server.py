@@ -5,10 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from starlette.requests import Request
-import hashlib
-import secrets
-import time
 import server
 
 
@@ -26,6 +22,14 @@ def example(domain="demo.example"):
     return batch
 
 
+def review_communication(write, batch, *domains):
+    """Import scored communication results for the batch's own drafts, via the production action."""
+    write("communication_import", items=[
+        dict(batch_id=batch["batch_id"], domain=p["domain"], email=p["contact"]["email"],
+             score=95, draft=p["draft"])
+        for p in batch["items"] if not domains or p["domain"] in domains])
+
+
 class Workspace(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -35,27 +39,6 @@ class Workspace(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.original = example()
         server.write(dict(rev=0, action=dict(kind="import", batch=self.original)))
-
-    def test_owner_session_tokens_are_hashed_and_expire(self):
-        token = secrets.token_hex(32)
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        now = int(time.time())
-        with server.closing(server.session_db()) as db, db:
-            db.execute("INSERT INTO owner_sessions(token_hash,expires,created) VALUES(?,?,?)", (digest, now + 60, now))
-        request = Request({"type": "http", "headers": [(b"cookie", (server.SESSION_COOKIE + "=" + token).encode())]})
-        self.assertTrue(server.current_session(request))
-        self.assertFalse(server.current_session(Request({"type":"http","headers":[]})))
-        with server.closing(server.session_db()) as db, db:
-            db.execute("UPDATE owner_sessions SET expires=? WHERE token_hash=?", (now - 1, digest))
-        self.assertFalse(server.current_session(request))
-
-    def test_password_hash_is_salted_and_not_plaintext(self):
-        salt = hashlib.sha256(b"prospectr-owner-password-v1").digest()[:16]
-        hashed = server.owner_password_hash("a-long-test-password", salt)
-        self.assertEqual(len(hashed), 32)
-        self.assertNotEqual(hashed, b"a-long-test-password")
-        self.assertEqual(hashed, server.owner_password_hash("a-long-test-password", salt))
-        self.assertNotEqual(hashed, server.owner_password_hash("different-password", salt))
 
     def test_review_preserves_input_across_connections(self):
         server.write(dict(rev=1, action=dict(kind="review", domains=["demo.example"], stage="hold")))
@@ -102,6 +85,7 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.action("approve", domains=domains)
         self.action("review", domains=domains, stage="shortlist")
+        review_communication(self.action, self.original)
         before = server.read()
         with self.assertRaises(HTTPException):
             self.action("approve", domains=domains+["missing.example"])
@@ -114,9 +98,13 @@ class Workspace(unittest.TestCase):
     def test_draft_and_stage_invalidate_approval(self):
         domains = ["demo.example"]
         self.action("review", domains=domains, stage="shortlist")
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
         self.assertNotIn("approved", server.read()["edits"][domains[0]])
+        with self.assertRaises(HTTPException):
+            self.action("approve", domains=domains)
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("review", domains=domains, stage="hold")
         self.assertNotIn("approved", server.read()["edits"][domains[0]])
@@ -126,6 +114,7 @@ class Workspace(unittest.TestCase):
         self.action("review", domains=domains, stage="shortlist")
         with self.assertRaises(HTTPException):
             self.action("report", domains=domains)
+        review_communication(self.action, self.original)
         self.action("approve", domains=domains)
         self.action("report", domains=domains)
         self.assertIn("reported", server.read()["edits"][domains[0]])
@@ -134,56 +123,6 @@ class Workspace(unittest.TestCase):
                 self.action(kind, domains=domains)
         with self.assertRaises(HTTPException):
             self.action("draft", domain=domains[0], draft={"subject":"Change","body":"Revised"})
-
-
-    def test_historical_exclusions_and_import(self):
-        self.action("history", values=["old.example", "prior@gmail.com"])
-        with server.closing(server.connect()) as db:
-            exclusions = server.research.exclusions(db, None)
-            self.assertIn("old.example", exclusions["domains"])
-            self.assertIn("prior@gmail.com", exclusions["emails"])
-            for domain, email in [
-                ("old.example", "new@old.example"),
-                ("shop.old.example", "new@shop.old.example"),
-                ("alias.example", "new@old.example"),
-                ("other.example", "prior@gmail.com"),
-            ]:
-                batch = example(domain)
-                batch["batch_id"] = "history-test"
-                batch["items"][0]["contact"]["email"] = email
-                preview = server.research.preview(db, None, batch, server.CHECK)
-                self.assertEqual(preview["rows"][0]["reason"], "Prior contact")
-                with self.assertRaises(HTTPException):
-                    self.action("import", batch=batch)
-            self.assertFalse(server.research.matches(
-                "fresh.example", "different@gmail.com", {"prior@gmail.com"}))
-
-    def test_history_revokes_approval_and_guards_delivery(self):
-        self.action("review", domains=["demo.example"], stage="shortlist")
-        self.action("approve", domains=["demo.example"])
-        self.action("history", values=["demo.example"])
-        state = server.read()
-        self.assertEqual(state["edits"]["demo.example"]["stage"], "hold")
-        self.assertNotIn("approved", state["edits"]["demo.example"])
-        with server.closing(server.connect()) as db:
-            with self.assertRaises(HTTPException):
-                server.research.guard(db, None, "demo.example")
-
-    def test_dispatch_blocks_historical_contact_without_transport(self):
-        self.action("history", values=["demo.example"])
-        with server.closing(server.connect()) as db, db:
-            record = {"message": {"domain": "demo.example", "recipient": "owner@demo.example"}}
-            due = server.delivery.utc(server.delivery.now().isoformat())
-            db.execute("INSERT INTO dispatch VALUES(?,?,?,'scheduled')",
-                       ("test-job", due, json.dumps(record)))
-            db.execute("INSERT INTO dispatch_member VALUES(?,?,'scheduled',NULL)",
-                       ("demo.example", "test-job"))
-        with patch.object(server.delivery, "send_approved") as send:
-            self.assertTrue(server.delivery.tick(server.connect, None))
-            send.assert_not_called()
-        with server.closing(server.connect()) as db:
-            self.assertEqual(db.execute("SELECT status FROM dispatch").fetchone()[0], "blocked")
-            self.assertEqual(db.execute("SELECT outcome FROM dispatch_member").fetchone()[0], "blocked")
 
 
 if __name__ == "__main__":

@@ -9,10 +9,6 @@ import logging
 from contextlib import asynccontextmanager
 import os
 import sqlite3
-import secrets
-import hashlib
-import hmac
-import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,99 +58,19 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"] + [v.strip() for v in os.getenv("PROSPECTR_ALLOWED_HOSTS", "").split(",") if v.strip()])
-
-SESSION_COOKIE = "prospectr_session"
-SESSION_TTL = 60 * 60 * 12
-LOGIN_ATTEMPTS = {}
-LOGIN_WINDOW = 15 * 60
-LOGIN_MAX = 8
-
-def owner_password_hash(password: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-
-def session_db():
-    db = connect()
-    db.execute("CREATE TABLE IF NOT EXISTS owner_sessions(token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, created INTEGER NOT NULL)")
-    db.execute("DELETE FROM owner_sessions WHERE expires < ?", (int(time.time()),))
-    return db
-
-def current_session(request: Request) -> bool:
-    token = request.cookies.get(SESSION_COOKIE, "")
-    if len(token) != 64:
-        return False
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    with closing(session_db()) as db:
-        row = db.execute("SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>=?", (digest, int(time.time()))).fetchone()
-        return row is not None
-
-def cookie_options():
-    return dict(key=SESSION_COOKIE, httponly=True, secure=os.getenv("PROSPECTR_COOKIE_SECURE", "1") == "1", samesite="strict", path="/", max_age=SESSION_TTL)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
 
 @app.middleware("http")
 async def privacy(request: Request, call_next):
-    path = request.url.path
-    public_paths = {"/api/auth/login", "/api/auth/session", "/api/mail/callback"}
-    is_api = path.startswith("/api/")
-    if is_api and path not in public_paths and not current_session(request):
-        return JSONResponse({"detail": "Authentication required."}, status_code=401)
-    if request.method not in ("GET", "HEAD", "OPTIONS"):
-        allowed_origins = {value.strip().rstrip("/") for value in os.getenv("PROSPECTR_ALLOWED_ORIGINS", "").split(",") if value.strip()}
-        origin = request.headers.get("origin", "").rstrip("/")
-        local_origin = str(request.base_url).rstrip("/")
-        if origin not in ({local_origin} | allowed_origins):
-            return JSONResponse({"detail": "Untrusted request origin."}, status_code=403)
-        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
-            return JSONResponse({"detail": "JSON requests required."}, status_code=415)
+    if request.method != "GET" and (
+        request.headers.get("origin") != str(request.base_url).rstrip("/")
+        or request.headers.get("content-type") != "application/json"
+    ):
+        return JSONResponse({"error": "Local app required"}, status_code=403)
     response = await call_next(request)
-    response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Permissions-Policy": "camera=(), microphone=(), geolocation=()"})
-    return response
-
-
-@app.get("/api/auth/session")
-def auth_session(request: Request):
-    return {"authenticated": current_session(request)}
-
-
-@app.post("/api/auth/login")
-def auth_login(data: dict, request: Request):
-    now = int(time.time())
-    address = request.client.host if request.client else "unknown"
-    attempts = [stamp for stamp in LOGIN_ATTEMPTS.get(address, []) if now - stamp < LOGIN_WINDOW]
-    if len(attempts) >= LOGIN_MAX:
-        raise HTTPException(429, "Too many login attempts. Try again in 15 minutes.")
-    LOGIN_ATTEMPTS[address] = attempts
-    configured = os.getenv("PROSPECTR_OWNER_PASSWORD", "")
-    if len(configured) < 14:
-        raise HTTPException(503, "Set a strong owner password of at least 14 characters in the server environment.")
-    supplied = data.get("password")
-    if not isinstance(supplied, str) or not 1 <= len(supplied) <= 1024:
-        LOGIN_ATTEMPTS[address].append(now)
-        raise HTTPException(401, "Incorrect password.")
-    salt = hashlib.sha256(b"prospectr-owner-password-v1").digest()[:16]
-    if not hmac.compare_digest(owner_password_hash(configured, salt), owner_password_hash(supplied, salt)):
-        LOGIN_ATTEMPTS[address].append(now)
-        raise HTTPException(401, "Incorrect password.")
-    LOGIN_ATTEMPTS.pop(address, None)
-    token = secrets.token_hex(32)
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    with closing(session_db()) as db, db:
-        db.execute("INSERT INTO owner_sessions(token_hash,expires,created) VALUES(?,?,?)", (digest, now + SESSION_TTL, now))
-    response = JSONResponse({"authenticated": True})
-    response.set_cookie(value=token, **cookie_options())
-    return response
-
-
-@app.post("/api/auth/logout")
-def auth_logout(request: Request):
-    token = request.cookies.get(SESSION_COOKIE, "")
-    if token:
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        with closing(session_db()) as db, db:
-            db.execute("DELETE FROM owner_sessions WHERE token_hash=?", (digest,))
-    response = JSONResponse({"authenticated": False})
-    response.delete_cookie(SESSION_COOKIE, path="/", secure=os.getenv("PROSPECTR_COOKIE_SECURE", "1") == "1", httponly=True, samesite="strict")
+    response.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                             "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
     return response
 
 
@@ -168,6 +84,7 @@ def connect():
             domain TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL COLLATE NOCASE,
             batch TEXT NOT NULL REFERENCES batches(id), name TEXT NOT NULL,
             stage TEXT NOT NULL, draft TEXT);
+        CREATE TABLE IF NOT EXISTS communication_required(domain TEXT PRIMARY KEY REFERENCES companies(domain), score INTEGER);
         CREATE TABLE IF NOT EXISTS outbox(
             domain TEXT PRIMARY KEY REFERENCES companies(domain),
             approved TEXT NOT NULL, reported TEXT);
@@ -185,6 +102,8 @@ def snapshot(db):
         edits[domain] = {"stage": stage}
         if draft:
             edits[domain]["draft"] = json.loads(draft)
+    for domain, score in db.execute("SELECT domain,score FROM communication_required"):
+        edits[domain]["communication"] = "ready" if score is not None else "awaiting"
     for domain, approved, reported in db.execute("SELECT domain,approved,reported FROM outbox"):
         edits[domain]["approved"] = approved
         if reported:
@@ -205,6 +124,23 @@ def require(ok):
 def change(db, action, restoring=False):
     require(isinstance(action, dict))
     kind = action.get("kind")
+    if kind == "communication_import":
+        entries = action.get("items")
+        require(isinstance(entries,list) and 0 < len(entries) <= 500)
+        seen = set()
+        for entry in entries:
+            require(isinstance(entry,dict))
+            domain = entry.get("domain")
+            require(isinstance(domain,str) and domain not in seen)
+            seen.add(domain)
+            row = db.execute("SELECT batch,email,stage FROM companies WHERE domain=?", (domain,)).fetchone()
+            require(row and row[0] == entry.get("batch_id") and row[1] == entry.get("email") and row[2] in ("review","shortlist"))
+            require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
+            require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
+            research.guard(db,QUEUE,domain)
+            change(db,dict(kind="draft",domain=domain,draft=entry.get("draft")))
+            db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,?)",(domain,entry["score"]))
+        return f"Imported {len(entries)} communication drafts"
     if kind=="history":
         return research.add_history(db,action.get("values"))
     if kind in ("schedule","send_shortlisted"):
@@ -212,6 +148,7 @@ def change(db, action, restoring=False):
         for entry in action["items"]:
             require(isinstance(entry,dict) and isinstance(entry.get("domain"),str))
             research.guard(db,QUEUE,entry["domain"])
+            require(not db.execute("SELECT 1 FROM communication_required WHERE domain=? AND score IS NULL",(entry["domain"],)).fetchone())
     if kind in ("schedule","send_shortlisted","cancel_delivery","suppress"):
         try:
             return delivery.action(db,action,QUEUE)
@@ -238,6 +175,12 @@ def change(db, action, restoring=False):
                     require(False)
                 require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
                 db.execute("INSERT INTO outbox VALUES(?,?,?)",(domain,stamp,stamp))
+            if "communication" in edit:
+                require(edit["communication"] in ("awaiting","ready"))
+                require(db.execute("SELECT 1 FROM companies WHERE domain=?", (domain,)).fetchone())
+                if not edit.get("reported"):
+                    # Snapshots carry no score, so unsent drafts need a fresh communication review.
+                    db.execute("INSERT OR REPLACE INTO communication_required VALUES(?,NULL)",(domain,))
         if research.saved(db):
             research.add_history(db,research.saved(db))
         return "Imported standalone workspace · draft approvals reset"
@@ -253,6 +196,8 @@ def change(db, action, restoring=False):
             require(not item["domain"].startswith("www."))
             db.execute("INSERT INTO companies VALUES(?,?,?,?,?,NULL)",
                        (item["domain"], item["contact"]["email"], batch["batch_id"], item["company"], item["stage"]))
+            if not restoring:
+                db.execute("INSERT INTO communication_required VALUES(?,NULL)",(item["domain"],))
         return f"Imported {len(batch['items'])} prospects"
     if kind in ("approve", "revoke", "report"):
         domains = action.get("domains")
@@ -263,6 +208,7 @@ def change(db, action, restoring=False):
             delivery.guard(db,domain)
             if kind == "approve":
                 research.guard(db,QUEUE,domain)
+                require(not db.execute("SELECT 1 FROM communication_required WHERE domain=? AND score IS NULL",(domain,)).fetchone())
                 row = db.execute("""SELECT c.stage,c.draft,b.original FROM companies c
                     JOIN batches b ON b.id=c.batch WHERE c.domain=?""",(domain,)).fetchone()
                 require(row and row[0]=="shortlist")
@@ -296,6 +242,7 @@ def change(db, action, restoring=False):
     require(not db.execute("SELECT 1 FROM outbox WHERE domain=? AND reported IS NOT NULL",(domain,)).fetchone())
     db.execute("DELETE FROM outbox WHERE domain=?", (domain,))
     require(db.execute("UPDATE companies SET draft=? WHERE domain=?", (json.dumps(draft),domain)).rowcount == 1)
+    db.execute("UPDATE communication_required SET score=NULL WHERE domain=?",(domain,))
     return "Draft saved · "+domain
 
 
@@ -562,7 +509,8 @@ def list_downloads():
 
 @app.post("/api/research/preview")
 def preview_intake(data: dict):
-    batch = (research.read_download(data["name"]) if "name" in data else research.parse_csv(data["csv"]) if "csv" in data else data.get("batch"))
+    batch = (research.read_download(data["name"]) if "name" in data else
+             research.parse_csv(data["csv"]) if "csv" in data else data.get("batch"))
     with closing(connect()) as db, db:
         db.execute("BEGIN")
         return research.preview(db,QUEUE,batch,CHECK)
@@ -596,26 +544,14 @@ def inbox_action(data: dict):
 
 
 @app.get("/api/mail/callback")
-def inbox_callback(state: str="", code: str="", error: str=""):
-    from html import escape
-    from urllib.error import HTTPError
-    target = os.getenv("PROSPECTR_FRONTEND_URL", "").rstrip("/") + "/#conversations"
-    link = '<p><a href="' + escape(target, quote=True) + '">Back to ProspectR</a></p>'
+def inbox_callback(state: str="", code: str=""):
     try:
-        if error:
-            raise HTTPException(400, "Google did not grant inbox permission.")
         mail.authorize(QUEUE,mail.token_path(DB),state,code)
     except HTTPException as e:
-        logging.warning("Inbox authorization rejected: %s", e.detail)
-        return HTMLResponse("<p>"+escape(str(e.detail))+"</p>"+link,400)
-    except HTTPError as e:
-        logging.warning("Inbox authorization upstream HTTP %s", e.code)
-        return HTMLResponse("<p>Google inbox authorization failed (HTTP "+str(e.code)+"). Your sender is unchanged.</p>"+link,400)
-    except Exception as e:
-        logging.warning("Inbox authorization failed: %s", type(e).__name__)
-        return HTMLResponse("<p>Inbox connection failed. Your sender is unchanged.</p>"+link,400)
-    logging.info("Inbox authorization saved.")
-    return HTMLResponse("<p>Gmail inbox connected successfully.</p>"+link)
+        return HTMLResponse("<p>"+str(e.detail)+"</p><a href='/#conversations'>Back to ProspectR</a>",400)
+    except Exception:
+        return HTMLResponse("<p>Inbox connection failed. Your sender is unchanged.</p><a href='/#conversations'>Back to ProspectR</a>",400)
+    return RedirectResponse("/#conversations",303)
 
 
 @app.post("/api/owner-check")
@@ -625,8 +561,6 @@ def owner_check(confirmation: dict):
 
 @app.get("/",response_class=HTMLResponse)
 def home():
-    if not (ROOT/"dist/index.html").is_file():
-        return HTMLResponse("<p>ProspectR API is running. Open the frontend to continue.</p>")
     return (ROOT/"dist/index.html").read_text().replace("<head>",'<head><meta name="nightjar-server" content="1">',1)
 
 
