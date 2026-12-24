@@ -51,11 +51,7 @@ def configure(setup=False):
                 key, value = line.split("=", 1)
                 os.environ.setdefault(key, value)
     config = GmailConfig.from_env()
-    # ProspectR keeps its documented conservative ceiling even when the shared
-    # pilot environment contains larger campaign limits.
-    daily_limit = min(config.daily_limit, 10)
-    config = replace(config, daily_limit=daily_limit,
-                     per_run_limit=min(config.per_run_limit, 5, daily_limit))
+    # No ProspectR-imposed daily or per-run cap; provider quotas remain authoritative.
     if not config.client_secret and setup and re.fullmatch(r"[A-Za-z0-9_.-]+",config.client_id):
         path = Path.home() / "Downloads" / ("client_secret_"+config.client_id+".json")
         if path.is_file() and input("Use the matching Desktop OAuth file in Downloads for this session? Type YES: ")=="YES":
