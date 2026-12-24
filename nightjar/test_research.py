@@ -127,6 +127,13 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("owner@optout.example",result["emails"])
         self.assertIn("owner@attempt.example",result["emails"])
         self.assertTrue(result["ledger"])
+        # Communication exclusions must contain actual prior contacts only,
+        # never the other prospect merely because it is in the workspace.
+        self.assertEqual(result["communication_history"]["domains"],["alpha.example","prior.example"])
+        self.assertEqual(result["communication_history"]["emails"],
+                         ["owner@alpha.example","owner@attempt.example","person@earlier.example"])
+        self.assertEqual(result["communication_history"]["opted_out_emails"],["owner@optout.example"])
+        self.assertEqual(result["workspace_domains"],["alpha.example","beta.example"])
         with patch.object(server,"QUEUE",None):
             result=server.research_exclusions()
             self.assertFalse(result["ledger"])
