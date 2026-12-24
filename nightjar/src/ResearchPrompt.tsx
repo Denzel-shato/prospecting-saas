@@ -34,7 +34,7 @@ export function ResearchPrompt({ state }: { state: State }) {
   const [size, setSize] = useState(() =>
     {
       const stored = Number(localStorage.getItem("pr.researchCount"));
-      return Number.isInteger(stored) && stored >= 1 && stored <= 20 ? stored : 10;
+      return Number.isInteger(stored) && stored >= 1 && stored <= 50 ? stored : 30;
     },
   );
   const [history, setHistory] = useState(() => localHistory(state));
@@ -142,8 +142,8 @@ export function ResearchPrompt({ state }: { state: State }) {
       <div className="psMeta">
         {mode === "communication" && <label>Regenerate for <select value={target} disabled={copying} onChange={e=>setTarget(e.target.value)}><option value="">All eligible workspace prospects</option>{[...new Set(candidates.map(r=>r.batch.batch_id))].map(b=><option key={b} value={b}>Batch {b}</option>)}{candidates.map(r=><option key={r.domain} value={r.domain}>{r.company}</option>)}</select> · {selected.length} records</label>}
         {mode !== "communication" && <label>Target per batch: <strong>{size} prospects</strong>
-          <input type="range" min={1} max={20} step={1} aria-label="Target per batch" value={size} disabled={copying}
-            onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount", String(count)); note(""); }} />
+          <input type="range" min={1} max={50} step={1} aria-label="Target per batch" value={size} disabled={copying}
+            onChange={(e) => { const count = Number(e.target.value); setSize(count); localStorage.setItem("pr.researchCount", String(count)); localStorage.setItem("pr.researchCount.v2", String(count)); note(""); }} />
         </label>}
         <small>{history.domains.length} excluded domains · {history.sent} recorded sends · {history.emails.length} known addresses</small>
         <small>{history.warning || (history.ledger ? "Delivery attempts, queued contacts and opt-outs included." : "Only workspace and imported history included. Delivery ledger unavailable.")} Earlier manual outreach must be imported under Research inbox → Contact history.</small>
