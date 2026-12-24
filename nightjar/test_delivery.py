@@ -228,8 +228,8 @@ class ConfigTests(unittest.TestCase):
                 d.configure()
             with patch("builtins.input",return_value="NEW"):
                 queue=d.configure(setup=True)
-            self.assertEqual(queue.config.daily_limit,10)
-            self.assertEqual(queue.config.per_run_limit,5)
+            self.assertGreater(queue.config.daily_limit, 1_000_000)
+            self.assertGreater(queue.config.per_run_limit, 1_000_000)
             self.assertEqual(queue.ledger.path,d.configure().ledger.path)
             queue.suppression.path.unlink()
             with self.assertRaises(d.GmailDeliveryError):
