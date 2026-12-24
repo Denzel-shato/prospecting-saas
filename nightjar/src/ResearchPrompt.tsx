@@ -79,7 +79,8 @@ export function ResearchPrompt({ state }: { state: State }) {
     return () => controller.abort();
   }, [state]);
   const [target, setTarget] = useState("");
-  // Stage 3 drafts for every Stage 2-selected record. Prior sends and queued deliveries stay in scope so the communication model can return an explicit held row; the server-side history/send guards remain authoritative.\n  const candidates = rowsOf(state).filter(r => ["review","shortlist"].includes(r.stage));
+  // Stage 3 drafts for every Stage 2-selected record. Prior sends and queued deliveries stay in scope so the communication model can return an explicit held row; the server-side history/send guards remain authoritative.
+  const candidates = rowsOf(state).filter(r => ["review","shortlist"].includes(r.stage));
   const selected = candidates.filter(r => !target || r.domain === target || r.batch.batch_id === target);
   const buildPrompt = (current: History, mode: PromptMode = "research") => (mode === "verify" ? verification.replace("[CSV_HEADER]", csvColumns.join(",")).replace("[SCHEMA]", () => JSON.stringify(schema)) : mode === "communication" ? communication : template).replaceAll("[BATCH_SIZE]", String(size)).replace(
     "[EXCLUSIONS]",
