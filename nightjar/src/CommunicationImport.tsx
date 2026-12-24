@@ -26,7 +26,8 @@ function parseCsv(raw: string): string[][] {
   return rows;
 }
 type Entry = { batch_id: string; domain: string; email: string; draft: { subject: string; body: string }; score: number; status: string };
-function reconcile(entries: Entry[], report: string): string | null {
+function reconcile(entries: Entry[], report: string, scope: {batch_ids:string[];domains:string[]} | null): string | null {
+  if (!scope) return "No Stage 3 selection was recorded in this browser. Copy or download the Communication prompt from Prompt Studio, then regenerate the files.";
   const match = report.match(/<!--\s*PROSPECTR_MANIFEST\s*\r?\n([\s\S]*?)\r?\n-->/i);
   if (!match) return "The review report is missing its reconciliation manifest. Regenerate it with the current Stage 3 prompt.";
   const fields: Record<string,string> = {};
@@ -36,6 +37,11 @@ function reconcile(entries: Entry[], report: string): string | null {
   }
   const batchIds = [...new Set(entries.map(e => e.batch_id))].sort().join(",");
   const domains = entries.map(e => e.domain).sort().join(";");
+  const scopeBatchIds = [...scope.batch_ids].sort().join(",");
+  const scopeDomains = [...scope.domains].sort().join(";");
+  if (batchIds !== scopeBatchIds || domains !== scopeDomains) {
+    return "The CSV is incomplete or contains prospects outside the exact Stage 3 selection. No drafts were imported.";
+  }
   const ready = entries.filter(e => e.status === "ready").length;
   const held = entries.length - ready;
   if (fields.batch_ids !== batchIds ||
@@ -95,12 +101,19 @@ export function CommunicationImport({state,act}:{state:State;act:(a:Action)=>Pro
     {checked.map(({entry,reason})=><details className="riRow" key={entry.domain}><summary>{entry.domain} · {entry.score}/100 · {reason || "Ready to import"}</summary><p>{entry.email}</p><h4>{entry.draft.subject}</h4><div className="obbody">{entry.draft.body}</div></details>)}
     {!report && entries.length > 0 && <p role="status">Upload the matching communication-review Markdown to enable import.</p>}
     <button className="primary" disabled={!connected || busy || !ready.length || !report.trim()} onClick={async()=>{
-      const mismatch = reconcile(entries, report);
+      let scope: {batch_ids:string[];domains:string[]} | null = null;
+      try {
+        const raw = localStorage.getItem("pr.communicationScope.v1");
+        if (raw) scope = JSON.parse(raw);
+      } catch { scope = null; }
+      const mismatch = reconcile(entries, report, scope);
       if (mismatch) { setError(mismatch); return; }
       if(!confirm("Replace "+ready.length+" unsent drafts and reset their approvals?"))return;
       setBusy(true);setError("");
-      try { await act({kind:"communication_import",items:ready}); }
-      catch(err){setError((err as Error).message);}
+      try {
+        await act({kind:"communication_import",items:ready});
+        localStorage.removeItem("pr.communicationScope.v1");
+      } catch(err){setError((err as Error).message);}
       finally{setBusy(false);}
     }}>Import ready drafts ({ready.length})</button>
     {!connected && <p>Connected workspace required.</p>}
