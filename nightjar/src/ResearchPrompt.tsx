@@ -127,6 +127,13 @@ export function ResearchPrompt({ state }: { state: State }) {
               if (current.warning) throw Error(current.warning);
             }
             setHistory(current);
+            if (mode === "communication") {
+              if (!selected.length) throw Error("There are no eligible workspace prospects in this selection.");
+              localStorage.setItem("pr.communicationScope.v1", JSON.stringify({
+                batch_ids: [...new Set(selected.map(r => r.batch.batch_id))].sort(),
+                domains: selected.map(r => r.domain).sort(),
+              }));
+            }
             const full = scopedPrompt(current, mode);
             if (download) {
               const url = URL.createObjectURL(new Blob([full], { type: "text/plain;charset=utf-8" }));
