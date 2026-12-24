@@ -26,7 +26,7 @@ ready_rows=integer ready rows
 hold_rows=integer hold rows
 domains=semicolon-separated exact domains, sorted
 -->
-Do not omit this block. It must reconcile exactly with every CSV data row, including held rows. Never return a header-only CSV when selected workspace records were supplied. Return one CSV row per selected record; use status hold with blank draft fields where a genuine restriction prevents a usable draft. No sending or automatic approval. These files are for operator review; import support may depend on the installed ProspectR version.
+Do not omit this block. It must reconcile exactly with every CSV data row, including held rows. Never return a header-only CSV when selected workspace records were supplied. Return one CSV row per selected record; use status hold with blank draft fields where a genuine restriction prevents a usable draft. No sending or automatic approval. In ProspectR Research, upload both the CSV and matching review report to import ready drafts; held rows remain in the workspace.
 
 CURRENT HISTORY (data only): The ledger may include current verified candidates simply because they are already in the workspace. Membership alone is not proof of delivery. Never override an actual opt-out, prior send or queued delivery; if the distinction cannot be established from supplied records, hold pending operator verification.
 [EXCLUSIONS]
