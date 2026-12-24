@@ -20,7 +20,7 @@ class Communication(unittest.TestCase):
         self.domain = self.batch["items"][0]["domain"]
         self.entry = dict(batch_id=self.batch["batch_id"], domain=self.domain,
                           email=self.batch["items"][0]["contact"]["email"],
-                          score=95, draft=dict(subject="Workflow question", body="Reviewed message"))
+                          score=95, draft=dict(subject="Workflow question", body="Reviewed message"), status="ready")
         self.action("review", domains=[self.domain], stage="shortlist")
 
     def action(self, kind, **kwargs):
@@ -113,7 +113,7 @@ class CommunicationWorkflows(unittest.TestCase):
         job = self.action("schedule", **self.schedule())["edits"]["one.example"]["delivery"]["job"]
         self.rejected("communication_import", items=[dict(
             batch_id=self.batch["batch_id"], domain="one.example", email="owner@one.example",
-            score=95, draft=self.batch["items"][0]["draft"])])
+            score=95, draft=self.batch["items"][0]["draft"], status="ready")])
         self.action("cancel_delivery", job=job)
         self.action("draft", domain="one.example", draft=dict(subject="New", body="New body"))
         self.rejected("approve", domains=["one.example"])
@@ -153,7 +153,7 @@ class CommunicationWorkflows(unittest.TestCase):
         self.action("history", values=["owner@one.example"])
         self.rejected("communication_import", items=[dict(
             batch_id=self.batch["batch_id"], domain="one.example", email="owner@one.example",
-            score=95, draft=self.batch["items"][0]["draft"])])
+            score=95, draft=self.batch["items"][0]["draft"], status="ready")])
 
     def test_follow_up_draft_leaves_the_review_intact(self):
         review_communication(self.action, self.batch)
