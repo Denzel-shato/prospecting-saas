@@ -124,7 +124,7 @@ export function Research({
   return (
     <div className="research">
       <section className="card ri riWorkflow">
-        <div><small>01 · DISCOVER</small><h3>Research businesses</h3><p>Choose 1–20 prospects and copy the research prompt.</p></div>
+        <div><small>01 · DISCOVER</small><h3>Research businesses</h3><p>Choose 1–50 prospects and copy the research prompt.</p></div>
         <div><small>02 · VERIFY</small><h3>Challenge the findings</h3><p>Use a separate AI conversation to verify and export approved prospects.</p></div>
         <div><small>03 · IMPORT</small><h3>Review before outreach</h3><p>Upload the CSV below. Nothing is sent automatically.</p></div>
         <button className="outline" onClick={prompt}><FileText /> Open prompts</button>
