@@ -218,6 +218,7 @@ def change(db, action, restoring=False):
             seen.add(domain)
             row = db.execute("SELECT batch,email,stage FROM companies WHERE domain=?", (domain,)).fetchone()
             require(row and row[0] == entry.get("batch_id") and row[1] == entry.get("email") and row[2] in ("review","shortlist"))
+            require(entry.get("status") == "ready")
             require(type(entry.get("score")) is int and 90 <= entry["score"] <= 100)
             require(not db.execute("SELECT 1 FROM dispatch_member WHERE domain=?", (domain,)).fetchone())
             research.guard(db,QUEUE,domain)
